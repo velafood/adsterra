@@ -1,11 +1,11 @@
 name: Oracle Always Free A1 capacity grabber
 
-# Mencoba launch VM.Standard.A1.Flex di home region (Batam) tiap 5 menit sampai dapat slot.
+# Mencoba launch VM.Standard.A1.Flex di home region (Batam) tiap 30 menit sampai dapat slot.
 # Mencoba kandidat shape (1/6 lalu 2/12) di semua Availability Domain x Fault Domain.
 # Butuh secrets yang dijelaskan di docs/oracle-always-free.md.
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
 
 concurrency:

@@ -1,9 +1,9 @@
 # Oracle Cloud Always Free — Bot Retry `VM.Standard.A1.Flex` (Region Batam)
 
-Oracle tidak punya API publik untuk mengecek "slot kosong"; satu-satunya cara adalah **mencoba launch instance** dan melihat apakah kena `OutOfHostCapacity`. Karena di region **Batam** hanya shape **`VM.Standard.A1.Flex`** yang eligible Always Free, repo ini menyediakan bot retry yang jalan di **GitHub Actions** (gratis, tanpa VPS) tiap 5 menit:
+Oracle tidak punya API publik untuk mengecek "slot kosong"; satu-satunya cara adalah **mencoba launch instance** dan melihat apakah kena `OutOfHostCapacity`. Karena di region **Batam** hanya shape **`VM.Standard.A1.Flex`** yang eligible Always Free, repo ini menyediakan bot retry yang jalan di **GitHub Actions** (gratis, tanpa VPS) tiap 30 menit:
 
 - `scripts/oracle-grab.sh` — mencoba launch `VM.Standard.A1.Flex` di semua Availability Domain **dan semua Fault Domain (FD-1/2/3)** dengan kandidat `1 OCPU/6 GB` lalu `2 OCPU/12 GB` (bisa diubah), otomatis berhenti bila instance `adsterra-a1-*` sudah ada, kirim notifikasi Telegram saat berhasil. Fault domain dicari otomatis via `oci iam fault-domain list` (fallback tanpa FD bila gagal); bisa dioverride dengan `OCI_FAULT_DOMAINS` atau dimatikan dengan `OCI_TRY_FAULT_DOMAINS=0`.
-- `.github/workflows/oracle-grab.yml` — menjalankan script tiap 5 menit (`cron: */5 * * * *`, minimum yang didukung GitHub Actions) + tombol **Run workflow** manual.
+- `.github/workflows/oracle-grab.yml` — menjalankan script tiap 30 menit (`cron: "*/30 * * * *"`) + tombol **Run workflow** manual. Frekuensi 30 menit dipilih agar kuota gratis GitHub Actions repo private (2.000 menit/bulan, dibulatkan 1 menit per job) aman: ±48 run/hari ≈ 1.440 menit/bulan.
 
 > Batas Always Free 2026: total ARM **2 OCPU / 12 GB RAM**, **200 GB** block storage (termasuk boot volume), hanya di home region (Batam). Bot memakai boot volume 50 GB.
 
@@ -53,7 +53,7 @@ Opsional (Settings → Secrets and variables → Actions → **Variables**):
 
 1. Tab **Actions** → pilih **Oracle Always Free A1 capacity grabber** → **Run workflow** untuk tes manual.
 2. Lihat log step *Try to launch VM.Standard.A1.Flex*: akan ada baris `Percobaan 1: VM.Standard.A1.Flex 1 OCPU/6 GB di <AD> / FAULT-DOMAIN-1` dst., dan `penuh (Out of host capacity)` untuk tiap kandidat bila belum ada slot (hingga 6 percobaan per run untuk 1 AD × 3 FD × 2 shape).
-3. Setelah itu workflow berjalan otomatis tiap ±5 menit (GitHub bisa menunda jadwal saat sibuk; workflow terjadwal dinonaktifkan otomatis setelah 60 hari tanpa aktivitas repo — cukup buka Actions/commit ringan sesekali agar tetap aktif).
+3. Setelah itu workflow berjalan otomatis tiap ±30 menit (GitHub bisa menunda jadwal saat sibuk; workflow terjadwal dinonaktifkan otomatis setelah 60 hari tanpa aktivitas repo — cukup buka Actions/commit ringan sesekali agar tetap aktif).
 4. Kalau dapat slot:
    - Script mencetak instance OCID dan mengirim pesan **Telegram** `✅ Oracle A1 slot didapat! ...`.
    - Run berikutnya melihat instance `adsterra-a1-*` sudah ada → langsung selesai (tidak membuat instance kedua).
@@ -94,7 +94,13 @@ Image Playwright untuk Chromium Linux **arm64** bisa berbeda ketersediaannya ter
 - Oracle dapat **mereklamasi instance Always Free yang idle** (pemakaian CPU rendah dalam jangka panjang). Worker kita ringan; jika ingin aman jangka panjang, pertimbangkan upgrade ke **Pay As You Go** (tetap ada resource Always Free, tetapi butuh kartu kredit terverifikasi) atau jalankan beban ringan rutin. Cek kebijakan terbaru Oracle.
 - Jika slot Batam tidak kunjung ada: alternatif gratis tanpa kartu adalah **GitHub Actions** (worker cron + DB di branch `state` + dashboard snapshot Pages), atau **GCP e2-micro** (region US, butuh kartu untuk verifikasi).
 
-## 7. Riset region (Des 2026) — mana yang lebih berpeluang?
+## 7. Kuota GitHub Actions
+
+- Repo private (paket Free): **2.000 menit/bulan per akun** (dibagi semua repo private), setiap job dibulatkan minimal 1 menit.
+- Cron 30 menit = 48 run/hari ≈ 1.440 menit/bulan. Jika akun juga memakai Actions untuk repo private lain (mis. CI qilat ±1.800 menit/bulan), kuota bisa cepat habis dan workflow berhenti sampai bulan berikutnya (tanpa biaya).
+- Alternatif agar cron 5 menit gratis unlimited: jadikan repo **public** (tanpa secret di kode; GitHub Secrets tetap aman) atau pindahkan workflow grabber ke repo public terpisah. Cek pemakaian: GitHub → Settings → Billing and plans → Actions, atau `GET /users/<user>/settings/billing/usage`.
+
+## 8. Riset region (Des 2026) — mana yang lebih berpeluang?
 
 > Kapasitas berubah cepat; ini rangkuman komunitas (Reddit) + daftar resmi AD Oracle, bukan jaminan real-time.
 
