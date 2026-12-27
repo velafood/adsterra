@@ -1,0 +1,68 @@
+name: Validate, build & deploy sites
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sites/**"
+      - "ads/registry/**"
+      - "src/site/**"
+      - "src/cli.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/deploy-sites.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-sites-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      SITES_DIR: sites
+      ADS_REGISTRY_DIR: ads/registry/adsterra
+      SITE_DIST_DIR: dist-sites
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - name: Validate sites (config, slots, registry snippets, content)
+        run: npx tsx src/cli.ts site validate
+
+      - name: Build sites (static HTML + ad injection)
+        run: npx tsx src/cli.ts site build
+
+      - name: Deploy each built site to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          deployed=0
+          for dir in dist-sites/*/; do
+            domain="$(basename "$dir")"
+            if [ ! -f "$dir/index.html" ]; then
+              continue
+            fi
+            project="$(echo "$domain" | tr '.' '-')"
+            echo "Deploying ${domain} -> Cloudflare Pages project ${project}"
+            npx --yes wrangler@4 pages deploy "$dir" \
+              --project-name="$project" \
+              --branch=main \
+              --commit-dirty=true
+            deployed=$((deployed + 1))
+          done
+          echo "Deployed ${deployed} site(s)."
+
+      # Optional: verify live deployments with Playwright (needs deployUrl in site.config.json).
+      # The Phase 1 worker job `verify-sites` also checks every active site daily and
+      # sends a Telegram alert on failures, so CI verification can stay optional.

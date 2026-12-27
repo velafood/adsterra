@@ -1,0 +1,23 @@
+[Unit]
+Description=Adsterra Publisher Automation Dashboard (read-only web UI)
+After=network-online.target adsterra-worker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=adsterra
+Group=adsterra
+WorkingDirectory=/home/adsterra/adsterra
+EnvironmentFile=/home/adsterra/adsterra/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /home/adsterra/adsterra/node_modules/tsx/dist/cli.mjs src/cli.ts dashboard
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=adsterra-dashboard
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,22 @@
+{
+  "data": {
+    "items": [
+      {
+        "id": 16440365,
+        "title": "SmartLink_1",
+        "alias": "SmartLink_1",
+        "url": "https://supersedeaccolade.com/kjy47cw85c?key=7be36078e646f6ba3f3be61054973b46",
+        "traffic_type": "Mainstream",
+        "status": "Active"
+      },
+      {
+        "id": 16440366,
+        "title": "SmartLink_2",
+        "alias": "SmartLink_2",
+        "url": "https://illustriousmarketing.net/x1y2z3a4b5?key=1f2e3d4c5b6a798897a6b5c4d3e2f1a0",
+        "traffic_type": "Adult",
+        "status": "Inactive"
+      }
+    ]
+  }
+}

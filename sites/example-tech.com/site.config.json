@@ -1,0 +1,23 @@
+{
+  "domain": "example-tech.com",
+  "status": "active",
+  "title": "Example Tech",
+  "description": "Catatan praktis tentang otomasi, AI agent, dan monetisasi konten yang etis.",
+  "language": "id",
+  "category": "Technology",
+  "adsterra": {
+    "domainId": 11104450,
+    "placements": {
+      "header-banner": { "placementId": 34854561, "format": "native-banner" },
+      "in-article": { "placementId": 34845646, "format": "social-bar" },
+      "popunder": { "placementId": 34895644, "format": "popunder" }
+    }
+  },
+  "slots": {
+    "header-banner": { "enabled": true },
+    "in-article": { "enabled": true },
+    "sidebar": { "enabled": false },
+    "popunder": { "enabled": true },
+    "social-bar": { "enabled": false }
+  }
+}

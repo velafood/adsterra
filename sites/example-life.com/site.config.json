@@ -1,0 +1,19 @@
+{
+  "domain": "example-life.com",
+  "status": "pending_approval",
+  "title": "Example Life",
+  "description": "Ide hidup sehat, produktif, dan hemat untuk pembaca sehari-hari.",
+  "language": "id",
+  "category": "Lifestyle",
+  "adsterra": {
+    "domainId": null,
+    "placements": {
+      "in-article": { "placementId": null, "format": "native-banner" },
+      "sidebar": { "placementId": null, "format": "banner-300x250" }
+    }
+  },
+  "slots": {
+    "in-article": { "enabled": true },
+    "sidebar": { "enabled": true }
+  }
+}

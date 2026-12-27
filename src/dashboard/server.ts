@@ -1,0 +1,434 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { DatabaseSync } from "node:sqlite";
+import { EXPORT_DATASETS, exportPortfolioCsv, type ExportDataset } from "../analytics/csv.js";
+import { buildPortfolioReport, resolvePortfolioDates } from "../analytics/portfolio.js";
+import {
+  countRows,
+  getLatestDeployment,
+  listDeployments,
+  listDomains,
+} from "../db/repository.js";
+import { loadAllSites } from "../site/config.js";
+import { escapeHtml } from "../site/html.js";
+import {
+  renderDeploymentsPage,
+  renderMessagePage,
+  renderOverviewPage,
+  renderSiteDetailPage,
+  renderSitesPage,
+  type SiteListRow,
+} from "./render.js";
+
+const SECURITY_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "cache-control": "no-store",
+  "content-security-policy":
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'",
+};
+
+export interface DashboardAuth {
+  username: string;
+  password: string;
+}
+
+export interface DashboardOptions {
+  db: DatabaseSync;
+  sitesDir?: string;
+  registryDir?: string;
+  now?: () => Date;
+  auth?: DashboardAuth | null;
+}
+
+export interface DashboardServerOptions extends DashboardOptions {
+  host?: string;
+  port?: number;
+}
+
+export interface DashboardServer {
+  url: string;
+  port: number;
+  close: () => Promise<void>;
+}
+
+interface RangeParams {
+  startDate?: string;
+  endDate?: string;
+  days?: number;
+  error?: string;
+}
+
+function parseRangeParams(params: URLSearchParams, now: Date): RangeParams {
+  const start = params.get("start") ?? undefined;
+  const end = params.get("end") ?? undefined;
+  const daysRaw = params.get("days") ?? undefined;
+  try {
+    if (start !== undefined || end !== undefined) {
+      const period = resolvePortfolioDates({ startDate: start, endDate: end, now });
+      return { startDate: period.startDate, endDate: period.endDate, days: period.days };
+    }
+    if (daysRaw !== undefined) {
+      const days = Number(daysRaw);
+      if (!Number.isInteger(days) || days < 1 || days > 366) {
+        return { error: "Parameter days harus bilangan bulat 1..366" };
+      }
+      return { days };
+    }
+    return { days: 14 };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function basicAuthOk(header: string | undefined, auth: DashboardAuth): boolean {
+  if (!header || !header.startsWith("Basic ")) return false;
+  try {
+    const decoded = Buffer.from(header.slice(6).trim(), "base64").toString("utf8");
+    return decoded === `${auth.username}:${auth.password}`;
+  } catch {
+    return false;
+  }
+}
+
+function buildSiteListRows(
+  db: DatabaseSync,
+  report: ReturnType<typeof buildPortfolioReport>,
+  sitesDir: string | undefined,
+  registryDir: string,
+): SiteListRow[] {
+  const rows = new Map<string, SiteListRow>();
+  const addRow = (row: SiteListRow): void => {
+    if (!rows.has(row.domain.toLowerCase())) rows.set(row.domain.toLowerCase(), row);
+  };
+  for (const site of report.sites) {
+    addRow({
+      domain: site.domain,
+      domainId: site.domainId,
+      ...(site.siteStatus ? { siteStatus: site.siteStatus } : {}),
+      revenue: site.revenue,
+      impressions: site.impressions,
+      cpm: site.cpm,
+      ctr: site.ctr,
+      revenueChangePct: site.revenueChangePct,
+    });
+  }
+  for (const domain of listDomains(db)) {
+    addRow({
+      domain: domain.title,
+      domainId: domain.id,
+      revenue: 0,
+      impressions: 0,
+      cpm: 0,
+      ctr: 0,
+      revenueChangePct: null,
+    });
+  }
+  if (sitesDir) {
+    for (const entry of loadAllSites(sitesDir, { registryDir, checkContent: false })) {
+      const domain = entry.config?.domain ?? entry.dirName;
+      addRow({
+        domain,
+        domainId: entry.config?.adsterra.domainId ?? null,
+        ...(entry.config?.status ? { siteStatus: entry.config.status } : {}),
+        revenue: 0,
+        impressions: 0,
+        cpm: 0,
+        ctr: 0,
+        revenueChangePct: null,
+      });
+    }
+  }
+  const result = [...rows.values()];
+  for (const row of result) {
+    const deployment = getLatestDeployment(db, row.domain);
+    if (deployment) {
+      row.lastDeploymentAt = deployment.checkedAt;
+      row.lastDeploymentOk = deployment.ok;
+    }
+  }
+  return result.sort((a, b) => b.revenue - a.revenue || a.domain.localeCompare(b.domain));
+}
+
+/** Creates the read-only dashboard request handler (plain node:http, no framework). */
+export function createDashboardHandler(
+  opts: DashboardOptions,
+): (req: IncomingMessage, res: ServerResponse) => void {
+  const { db } = opts;
+  const now = opts.now ?? (() => new Date());
+  const sitesDir = opts.sitesDir;
+  const registryDir = opts.registryDir ?? "ads/registry/adsterra";
+  const auth = opts.auth ?? null;
+
+  const send = (
+    res: ServerResponse,
+    req: IncomingMessage,
+    status: number,
+    contentType: string,
+    body: string,
+    extraHeaders: Record<string, string> = {},
+  ): void => {
+    res.writeHead(status, {
+      ...SECURITY_HEADERS,
+      "content-type": contentType,
+      "content-length": Buffer.byteLength(body),
+      ...extraHeaders,
+    });
+    res.end(req.method === "HEAD" ? undefined : body);
+  };
+
+  const handle = (req: IncomingMessage, res: ServerResponse): void => {
+    try {
+      const method = req.method ?? "GET";
+      if (method !== "GET" && method !== "HEAD") {
+        send(
+          res,
+          req,
+          405,
+          "text/html; charset=utf-8",
+          renderMessagePage("405 Method Not Allowed", "Dashboard hanya mendukung GET dan HEAD."),
+          { allow: "GET, HEAD" },
+        );
+        return;
+      }
+      if (auth && !basicAuthOk(req.headers.authorization, auth)) {
+        res.writeHead(401, {
+          ...SECURITY_HEADERS,
+          "www-authenticate": 'Basic realm="Adsterra Dashboard", charset="UTF-8"',
+          "content-type": "text/html; charset=utf-8",
+        });
+        res.end(
+          method === "HEAD"
+            ? undefined
+            : renderMessagePage("401 Unauthorized", "Login diperlukan untuk mengakses dashboard."),
+        );
+        return;
+      }
+
+      const current = now();
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const pathname = url.pathname;
+      const range = parseRangeParams(url.searchParams, current);
+      const sendHtml = (status: number, html: string): void =>
+        send(res, req, status, "text/html; charset=utf-8", html);
+      const sendJson = (status: number, payload: unknown): void =>
+        send(res, req, status, "application/json; charset=utf-8", JSON.stringify(payload));
+      const rangeErrorPage = (message: string): void =>
+        sendHtml(400, renderMessagePage("Parameter tidak valid", message));
+
+      if (pathname === "/favicon.ico") {
+        res.writeHead(204, SECURITY_HEADERS);
+        res.end();
+        return;
+      }
+      if (pathname === "/api/health") {
+        sendJson(200, {
+          ok: true,
+          time: current.toISOString(),
+          domains: countRows(db, "domains"),
+          statsRows: countRows(db, "stats_daily"),
+          deployments: countRows(db, "deployments"),
+        });
+        return;
+      }
+      if (pathname.startsWith("/api/")) {
+        if (pathname !== "/api/portfolio") {
+          sendJson(404, { error: "Not found" });
+          return;
+        }
+        if (range.error) {
+          sendJson(400, { error: range.error });
+          return;
+        }
+        let domainId: number | undefined;
+        const domainParam = url.searchParams.get("domain");
+        if (domainParam) {
+          const match = listDomains(db).find(
+            (domain) => domain.title.toLowerCase() === domainParam.toLowerCase(),
+          );
+          if (!match) {
+            sendJson(404, { error: `Domain tidak ditemukan: ${domainParam}` });
+            return;
+          }
+          domainId = match.id;
+        }
+        const report = buildPortfolioReport(db, {
+          ...(range.startDate !== undefined
+            ? { startDate: range.startDate, endDate: range.endDate }
+            : { days: range.days }),
+          now: current,
+          ...(sitesDir !== undefined ? { sitesDir } : {}),
+          ...(domainId !== undefined ? { domainId } : {}),
+        });
+        sendJson(200, report);
+        return;
+      }
+
+      const rangeSensitive =
+        pathname === "/" ||
+        pathname === "/sites" ||
+        pathname.startsWith("/sites/") ||
+        pathname === "/export.csv";
+      if (rangeSensitive && range.error) {
+        rangeErrorPage(range.error);
+        return;
+      }
+
+      const buildReport = (domainId?: number): ReturnType<typeof buildPortfolioReport> =>
+        buildPortfolioReport(db, {
+          ...(range.startDate !== undefined
+            ? { startDate: range.startDate, endDate: range.endDate }
+            : { days: range.days }),
+          now: current,
+          ...(sitesDir !== undefined ? { sitesDir } : {}),
+          ...(domainId !== undefined ? { domainId } : {}),
+        });
+      const displayDays = range.startDate !== undefined ? undefined : (range.days ?? 14);
+
+      if (pathname === "/") {
+        const report = buildReport();
+        sendHtml(
+          200,
+          renderOverviewPage(report, {
+            ...(displayDays !== undefined ? { days: displayDays } : {}),
+            generatedAt: current.toISOString(),
+          }),
+        );
+        return;
+      }
+
+      if (pathname === "/sites") {
+        const report = buildReport();
+        const rows = buildSiteListRows(db, report, sitesDir, registryDir);
+        sendHtml(
+          200,
+          renderSitesPage(report, rows, {
+            ...(displayDays !== undefined ? { days: displayDays } : {}),
+            generatedAt: current.toISOString(),
+          }),
+        );
+        return;
+      }
+
+      if (pathname.startsWith("/sites/")) {
+        let domainName: string;
+        try {
+          domainName = decodeURIComponent(pathname.slice("/sites/".length)).replace(/\/+$/, "");
+        } catch {
+          rangeErrorPage("Nama domain tidak valid");
+          return;
+        }
+        const domains = listDomains(db);
+        const dbMatch = domains.find(
+          (domain) => domain.title.toLowerCase() === domainName.toLowerCase(),
+        );
+        let configStatus: string | undefined;
+        if (sitesDir) {
+          const entry = loadAllSites(sitesDir, { registryDir, checkContent: false }).find(
+            (site) =>
+              (site.config?.domain ?? site.dirName).toLowerCase() === domainName.toLowerCase(),
+          );
+          configStatus = entry?.config?.status;
+        }
+        if (!dbMatch && configStatus === undefined) {
+          sendHtml(
+            404,
+            renderMessagePage("404 Not Found", `Situs tidak ditemukan: ${domainName}`),
+          );
+          return;
+        }
+        const canonicalDomain = dbMatch?.title ?? domainName;
+        // Unknown DB domains use -1 so the report stays scoped to zero rows.
+        const report = buildReport(dbMatch?.id ?? -1);
+        const deployment = getLatestDeployment(db, canonicalDomain) ?? null;
+        const status = configStatus ?? report.sites[0]?.siteStatus;
+        sendHtml(
+          200,
+          renderSiteDetailPage({
+            domain: canonicalDomain,
+            report,
+            deployment,
+            ...(status !== undefined ? { siteStatus: status } : {}),
+            ...(displayDays !== undefined ? { days: displayDays } : {}),
+            generatedAt: current.toISOString(),
+          }),
+        );
+        return;
+      }
+
+      if (pathname === "/deployments") {
+        const rows = listDeployments(db, { limit: 100 });
+        sendHtml(200, renderDeploymentsPage(rows, { generatedAt: current.toISOString() }));
+        return;
+      }
+
+      if (pathname === "/export.csv") {
+        const dataset = (url.searchParams.get("dataset") ?? "daily") as ExportDataset;
+        if (!EXPORT_DATASETS.includes(dataset)) {
+          rangeErrorPage(
+            `Dataset tidak dikenal: ${dataset}. Pilih: ${EXPORT_DATASETS.join(", ")}`,
+          );
+          return;
+        }
+        const report = buildReport();
+        const csv = exportPortfolioCsv(report, dataset);
+        send(res, req, 200, "text/csv; charset=utf-8", csv, {
+          "content-disposition": `attachment; filename="adsterra-${dataset}-${report.period.startDate}_${report.period.endDate}.csv"`,
+        });
+        return;
+      }
+
+      sendHtml(
+        404,
+        renderMessagePage("404 Not Found", `Halaman tidak ditemukan: ${escapeHtml(pathname)}`),
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!res.headersSent) {
+        send(
+          res,
+          req,
+          500,
+          "text/plain; charset=utf-8",
+          `Dashboard error: ${message}`,
+        );
+      } else {
+        res.end();
+      }
+    }
+  };
+
+  return handle;
+}
+
+/** Starts the read-only dashboard on host:port (default 127.0.0.1, ephemeral if port 0). */
+export async function startDashboardServer(opts: DashboardServerOptions): Promise<DashboardServer> {
+  const handler = createDashboardHandler(opts);
+  const server = createServer(handler);
+  const host = opts.host ?? "127.0.0.1";
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(opts.port ?? 0, host, () => resolve());
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    server.close();
+    throw new Error("Failed to determine dashboard server address");
+  }
+  return {
+    url: `http://${host}:${address.port}`,
+    port: address.port,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      }),
+  };
+}
+
+/** Resolves dashboard auth from CLI/config values; returns null when incomplete. */
+export function resolveDashboardAuth(
+  username: string | undefined,
+  password: string | undefined,
+): DashboardAuth | null {
+  if (username && password) return { username, password };
+  return null;
+}

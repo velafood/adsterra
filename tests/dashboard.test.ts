@@ -1,0 +1,473 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { DatabaseSync } from "node:sqlite";
+import { buildPortfolioReport, type PortfolioReport } from "../src/analytics/portfolio.js";
+import { openDatabase } from "../src/db/database.js";
+import { insertDeployment } from "../src/db/repository.js";
+import {
+  renderDeploymentsPage,
+  renderOverviewPage,
+  renderRecommendations,
+  renderSiteDetailPage,
+  renderSitesPage,
+  renderSiteTable,
+  renderTrendChart,
+  type SiteListRow,
+} from "../src/dashboard/render.js";
+import {
+  resolveDashboardAuth,
+  startDashboardServer,
+  type DashboardServer,
+} from "../src/dashboard/server.js";
+import { syncInventory } from "../src/sync/inventory.js";
+import { syncStats, syncSubIdStats } from "../src/sync/stats.js";
+import { fixtureClient } from "./helpers.js";
+import { SAMPLE_REGISTRY_DIR } from "./site-helpers.js";
+
+const NOW = new Date("2026-12-27T10:00:00.000Z");
+
+async function seededDb(): Promise<DatabaseSync> {
+  const db = openDatabase(":memory:");
+  const client = fixtureClient();
+  await syncInventory(client, db, { now: new Date("2026-12-27T00:00:00Z") });
+  await syncStats(client, db, { startDate: "2026-12-20", finishDate: "2026-12-26" });
+  await syncSubIdStats(client, db, { startDate: "2026-12-20", finishDate: "2026-12-26" });
+  insertDeployment(db, {
+    siteDomain: "example-tech.com",
+    targetUrl: "https://example-tech.com",
+    checkedAt: "2026-12-27T00:45:00.000Z",
+    ok: true,
+    pagesChecked: 5,
+    placementsExpected: 13,
+    placementsFound: 13,
+    issues: [],
+    details: { pages: [] },
+  });
+  insertDeployment(db, {
+    siteDomain: "example-life.com",
+    targetUrl: "https://example-life.com",
+    checkedAt: "2026-12-27T00:45:00.000Z",
+    ok: false,
+    pagesChecked: 3,
+    placementsExpected: 2,
+    placementsFound: 1,
+    issues: ["/posts/a/:slot_missing:in-article:222"],
+    details: { pages: [] },
+  });
+  return db;
+}
+
+describe("dashboard render functions", () => {
+  let db: DatabaseSync;
+  let report: PortfolioReport;
+
+  beforeAll(async () => {
+    db = await seededDb();
+    report = buildPortfolioReport(db, {
+      startDate: "2026-12-20",
+      endDate: "2026-12-26",
+      sitesDir: "sites",
+    });
+  });
+
+  afterAll(() => {
+    db.close();
+  });
+
+  it("renders the overview page with KPIs, SVG chart, tables, and recommendations", () => {
+    const html = renderOverviewPage(report, {
+      days: 7,
+      generatedAt: "2026-12-27T10:00:00.000Z",
+    });
+    expect(html).toContain("<!doctype html>");
+    expect(html).toContain("<title>Portfolio Overview · Adsterra Dashboard</title>");
+    expect(html).toContain("Portfolio Overview");
+    expect(html).toContain("2026-12-20 s/d 2026-12-26 (UTC)");
+    expect(html).toContain('class="active" href="/?days=7"');
+    expect(html).toContain("$124.45");
+    expect(html).toContain("94,260");
+    expect(html).toContain("381");
+    expect(html).toContain("<svg");
+    expect(html).toContain("<rect");
+    expect(html).toContain("Rekomendasi Optimasi");
+    expect(html).toContain("CPM ID rendah");
+    expect(html).toContain('href="/sites/example-tech.com"');
+    expect(html).toContain("Negara Teratas");
+    expect(html).toContain("Placement Teratas");
+    expect(html).toContain("Placement Sub ID");
+    expect(html).toContain("Popunder_1");
+    expect(html).toContain("article");
+    // No client-side JS is shipped.
+    expect(html).not.toContain("<script");
+  });
+
+  it("escapes untrusted domain names in tables", () => {
+    const html = renderSiteTable([
+      {
+        domainId: 1,
+        domain: '<img src=x onerror="alert(1)">',
+        revenue: 1,
+        impressions: 100,
+        clicks: 1,
+        ctr: 1,
+        cpm: 10,
+        revenueChangePct: 0,
+        impressionsChangePct: 0,
+      },
+    ]);
+    expect(html).not.toContain("<img src=x");
+    expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    expect(html).not.toContain("<script");
+  });
+
+  it("renders trend chart empty and zero states", () => {
+    expect(renderTrendChart([])).toContain("Belum ada data.");
+    expect(
+      renderTrendChart([
+        { date: "2026-12-26", impressions: 0, clicks: 0, ctr: 0, cpm: 0, revenue: 0 },
+      ]),
+    ).toContain("Belum ada revenue pada rentang ini.");
+    const svg = renderTrendChart(report.daily);
+    expect(svg).toContain('role="img"');
+    expect(svg).toContain("<title>2026-12-26: $9.95 (7,537 imp)</title>");
+    expect(svg).toContain(">12-20</text>");
+    expect(svg).toContain(">12-26</text>");
+  });
+
+  it("renders recommendations with priority labels and empty state", () => {
+    expect(renderRecommendations([])).toContain("Tidak ada rekomendasi");
+    const html = renderRecommendations([
+      { id: "a", priority: "high", category: "site", title: "Judul A", detail: "Detail A" },
+      { id: "b", priority: "medium", category: "country", title: "Judul B", detail: "Detail B" },
+      { id: "c", priority: "low", category: "tracking", title: "Judul C", detail: "Detail C" },
+    ]);
+    expect(html).toContain("PRIORITAS TINGGI");
+    expect(html).toContain("PRIORITAS SEDANG");
+    expect(html).toContain("INFO");
+    expect(html).toContain("rec-high");
+    expect(html).toContain("Detail B");
+  });
+
+  it("renders sites page, site detail page, and deployments page", () => {
+    const rows: SiteListRow[] = [
+      {
+        domain: "example-tech.com",
+        domainId: 11104450,
+        siteStatus: "active",
+        revenue: 10,
+        impressions: 1000,
+        cpm: 10,
+        ctr: 1,
+        revenueChangePct: 12.5,
+        lastDeploymentAt: "2026-12-27T00:45:00.000Z",
+        lastDeploymentOk: true,
+      },
+      {
+        domain: "new-site.example",
+        domainId: null,
+        siteStatus: "pending_approval",
+        revenue: 0,
+        impressions: 0,
+        cpm: 0,
+        ctr: 0,
+        revenueChangePct: null,
+      },
+    ];
+    const sitesHtml = renderSitesPage(report, rows, { days: 14 });
+    expect(sitesHtml).toContain("example-tech.com");
+    expect(sitesHtml).toContain("new-site.example");
+    expect(sitesHtml).toContain("pending_approval");
+    expect(sitesHtml).toContain("✅ passed");
+    expect(sitesHtml).toContain('href="/sites/example-tech.com"');
+
+    const detail = renderSiteDetailPage({
+      domain: "example-tech.com",
+      report,
+      siteStatus: "active",
+      deployment: {
+        id: 1,
+        siteDomain: "example-tech.com",
+        targetUrl: "https://example-tech.com",
+        checkedAt: "2026-12-27T00:45:00.000Z",
+        status: "passed",
+        ok: true,
+        pagesChecked: 5,
+        placementsExpected: 13,
+        placementsFound: 13,
+        issues: [],
+        details: null,
+      },
+      days: 7,
+    });
+    expect(detail).toContain("example-tech.com");
+    expect(detail).toContain("Verifikasi Deploy Terakhir");
+    expect(detail).toContain("✅ passed");
+    expect(detail).toContain("13/13 placement");
+    expect(detail).toContain('class="active" href="/sites/example-tech.com?days=7"');
+
+    const noDeployment = renderSiteDetailPage({ domain: "example-tech.com", report });
+    expect(noDeployment).toContain("Belum ada riwayat verifikasi deploy");
+
+    const deploymentsHtml = renderDeploymentsPage([
+      {
+        id: 2,
+        siteDomain: "example-life.com",
+        targetUrl: "https://example-life.com",
+        checkedAt: "2026-12-27T00:45:00.000Z",
+        status: "failed",
+        ok: false,
+        pagesChecked: 3,
+        placementsExpected: 2,
+        placementsFound: 1,
+        issues: ["slot_missing:in-article:222"],
+        details: null,
+      },
+    ]);
+    expect(deploymentsHtml).toContain("example-life.com");
+    expect(deploymentsHtml).toContain("❌ failed");
+    expect(deploymentsHtml).toContain("1/2");
+    expect(deploymentsHtml).toContain("slot_missing:in-article:222");
+    expect(renderDeploymentsPage([])).toContain("Belum ada riwayat verifikasi");
+  });
+
+  it("resolves dashboard auth only when both credentials are present", () => {
+    expect(resolveDashboardAuth("admin", "secret")).toEqual({ username: "admin", password: "secret" });
+    expect(resolveDashboardAuth(undefined, "secret")).toBeNull();
+    expect(resolveDashboardAuth("admin", undefined)).toBeNull();
+    expect(resolveDashboardAuth(undefined, undefined)).toBeNull();
+  });
+});
+
+describe("dashboard HTTP server", () => {
+  let db: DatabaseSync;
+  let server: DashboardServer;
+
+  beforeAll(async () => {
+    db = await seededDb();
+    server = await startDashboardServer({
+      db,
+      sitesDir: "sites",
+      registryDir: SAMPLE_REGISTRY_DIR,
+      port: 0,
+      now: () => NOW,
+    });
+  });
+
+  afterAll(async () => {
+    await server.close();
+    db.close();
+  });
+
+  it("serves the overview with security headers and filters by range", async () => {
+    const res = await fetch(`${server.url}/?start=2026-12-20&end=2026-12-26`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
+    const html = await res.text();
+    expect(html).toContain("Portfolio Overview");
+    expect(html).toContain("$124.45");
+    expect(html).toContain("example-tech.com");
+
+    const sevenDays = await fetch(`${server.url}/?days=7`);
+    expect(sevenDays.status).toBe(200);
+    const sevenHtml = await sevenDays.text();
+    expect(sevenHtml).toContain("2026-12-21 s/d 2026-12-27 (UTC)");
+    expect(sevenHtml).toContain('class="active" href="/?days=7"');
+  });
+
+  it("rejects invalid range parameters with 400", async () => {
+    for (const query of ["start=bad", "days=0", "days=abc", "start=2026-12-27&end=2026-12-20"]) {
+      const res = await fetch(`${server.url}/?${query}`);
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain("Parameter tidak valid");
+    }
+  });
+
+  it("serves /sites, site detail, deployments, and 404 pages", async () => {
+    const sites = await fetch(`${server.url}/sites?start=2026-12-20&end=2026-12-26`);
+    expect(sites.status).toBe(200);
+    const sitesHtml = await sites.text();
+    expect(sitesHtml).toContain("Sites");
+    expect(sitesHtml).toContain('href="/sites/example-tech.com"');
+    expect(sitesHtml).toContain('href="/sites/example-life.com"');
+    expect(sitesHtml).toContain("active");
+    expect(sitesHtml).toContain("pending_approval");
+    expect(sitesHtml).toContain("✅ passed");
+    expect(sitesHtml).toContain("❌ failed");
+
+    const tech = await fetch(
+      `${server.url}/sites/example-tech.com?start=2026-12-20&end=2026-12-26`,
+    );
+    expect(tech.status).toBe(200);
+    const techHtml = await tech.text();
+    expect(techHtml).toContain("example-tech.com");
+    expect(techHtml).toContain("Placements");
+    expect(techHtml).toContain("Popunder_1");
+    expect(techHtml).toContain("Verifikasi Deploy Terakhir");
+    expect(techHtml).toContain("✅ passed");
+    expect(techHtml).not.toContain("Popunder_2");
+
+    const life = await fetch(
+      `${server.url}/sites/example-life.com?start=2026-12-20&end=2026-12-26`,
+    );
+    expect(life.status).toBe(200);
+    const lifeHtml = await life.text();
+    expect(lifeHtml).toContain("❌ failed");
+    expect(lifeHtml).toContain("slot_missing:in-article:222");
+
+    const unknown = await fetch(`${server.url}/sites/unknown.example`);
+    expect(unknown.status).toBe(404);
+    expect(await unknown.text()).toContain("tidak ditemukan");
+
+    const notFound = await fetch(`${server.url}/nope`);
+    expect(notFound.status).toBe(404);
+    expect(await notFound.text()).toContain("Halaman tidak ditemukan");
+
+    const deployments = await fetch(`${server.url}/deployments`);
+    expect(deployments.status).toBe(200);
+    const depHtml = await deployments.text();
+    expect(depHtml).toContain("example-tech.com");
+    expect(depHtml).toContain("example-life.com");
+    expect(depHtml).toContain("slot_missing:in-article:222");
+  });
+
+  it("serves JSON API endpoints", async () => {
+    const health = await fetch(`${server.url}/api/health`);
+    expect(health.status).toBe(200);
+    const healthJson = (await health.json()) as Record<string, unknown>;
+    expect(healthJson).toMatchObject({
+      ok: true,
+      time: NOW.toISOString(),
+      domains: 2,
+      statsRows: 147,
+      deployments: 2,
+    });
+
+    const portfolio = await fetch(
+      `${server.url}/api/portfolio?start=2026-12-20&end=2026-12-26`,
+    );
+    expect(portfolio.status).toBe(200);
+    const body = (await portfolio.json()) as PortfolioReport;
+    expect(body.totals.impressions).toBe(94260);
+    expect(body.sites).toHaveLength(2);
+    expect(body.recommendations.map((r) => r.id)).toContain("low_cpm_country:ID");
+
+    const scoped = await fetch(
+      `${server.url}/api/portfolio?start=2026-12-20&end=2026-12-26&domain=example-tech.com`,
+    );
+    const scopedBody = (await scoped.json()) as PortfolioReport;
+    expect(scopedBody.sites).toHaveLength(1);
+    expect(scopedBody.sites[0]!.domain).toBe("example-tech.com");
+    expect(scopedBody.totals.impressions).toBeLessThan(body.totals.impressions);
+
+    const unknownDomain = await fetch(
+      `${server.url}/api/portfolio?start=2026-12-20&end=2026-12-26&domain=nope.example`,
+    );
+    expect(unknownDomain.status).toBe(404);
+
+    const badRange = await fetch(`${server.url}/api/portfolio?days=0`);
+    expect(badRange.status).toBe(400);
+    expect(await badRange.json()).toMatchObject({ error: expect.stringContaining("days") });
+
+    const unknownApi = await fetch(`${server.url}/api/nope`);
+    expect(unknownApi.status).toBe(404);
+  });
+
+  it("exports CSV datasets and handles HTTP methods/HEAD", async () => {
+    const res = await fetch(
+      `${server.url}/export.csv?dataset=placements&start=2026-12-20&end=2026-12-26`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/csv");
+    expect(res.headers.get("content-disposition")).toContain("attachment;");
+    expect(res.headers.get("content-disposition")).toContain(
+      "adsterra-placements-2026-12-20_2026-12-26.csv",
+    );
+    const csv = await res.text();
+    expect(csv.split("\n")[0]).toBe(
+      "placementId,placementTitle,domain,slot,impressions,clicks,ctr,cpm,revenue,revenueChangePct",
+    );
+    expect(csv).toContain("Popunder_1");
+
+    const badDataset = await fetch(`${server.url}/export.csv?dataset=nope`);
+    expect(badDataset.status).toBe(400);
+
+    const post = await fetch(`${server.url}/`, { method: "POST" });
+    expect(post.status).toBe(405);
+    expect(post.headers.get("allow")).toBe("GET, HEAD");
+
+    const head = await fetch(`${server.url}/`, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(Number(head.headers.get("content-length"))).toBeGreaterThan(100);
+    expect(await head.text()).toBe("");
+  });
+
+  it("enforces Basic Auth when configured", async () => {
+    const authServer = await startDashboardServer({
+      db,
+      sitesDir: "sites",
+      registryDir: SAMPLE_REGISTRY_DIR,
+      port: 0,
+      now: () => NOW,
+      auth: { username: "admin", password: "secret" },
+    });
+    try {
+      const unauth = await fetch(`${authServer.url}/`);
+      expect(unauth.status).toBe(401);
+      expect(unauth.headers.get("www-authenticate")).toContain("Basic");
+      expect(await unauth.text()).toContain("401 Unauthorized");
+
+      const apiUnauth = await fetch(`${authServer.url}/api/health`);
+      expect(apiUnauth.status).toBe(401);
+
+      const wrong = await fetch(`${authServer.url}/`, {
+        headers: {
+          authorization: `Basic ${Buffer.from("admin:wrong").toString("base64")}`,
+        },
+      });
+      expect(wrong.status).toBe(401);
+
+      const ok = await fetch(`${authServer.url}/?start=2026-12-20&end=2026-12-26`, {
+        headers: {
+          authorization: `Basic ${Buffer.from("admin:secret").toString("base64")}`,
+        },
+      });
+      expect(ok.status).toBe(200);
+      expect(await ok.text()).toContain("Portfolio Overview");
+    } finally {
+      await authServer.close();
+    }
+  });
+});
+
+describe("dashboard HTTP server — empty database", () => {
+  it("renders friendly empty states", async () => {
+    const db = openDatabase(":memory:");
+    const server = await startDashboardServer({ db, port: 0, now: () => NOW });
+    try {
+      const overview = await fetch(`${server.url}/?days=14`);
+      expect(overview.status).toBe(200);
+      const html = await overview.text();
+      expect(html).toContain("Belum ada data statistik pada rentang ini");
+      expect(html).toContain("Belum ada data situs");
+
+      const sites = await fetch(`${server.url}/sites`);
+      expect(sites.status).toBe(200);
+      expect(await sites.text()).toContain("Belum ada situs");
+
+      const deployments = await fetch(`${server.url}/deployments`);
+      expect(deployments.status).toBe(200);
+      expect(await deployments.text()).toContain("Belum ada riwayat verifikasi");
+
+      const health = (await (await fetch(`${server.url}/api/health`)).json()) as Record<
+        string,
+        unknown
+      >;
+      expect(health).toMatchObject({ ok: true, statsRows: 0, domains: 0, deployments: 0 });
+    } finally {
+      await server.close();
+      db.close();
+    }
+  });
+});

@@ -1,0 +1,322 @@
+{
+  "items": [
+    {
+      "date": "2026-12-20",
+      "placement": 34845646,
+      "impression": 2600,
+      "clicks": 31,
+      "ctr": 1.192,
+      "cpm": 1.143,
+      "revenue": 2.971
+    },
+    {
+      "date": "2026-12-20",
+      "placement": 34854561,
+      "impression": 1800,
+      "clicks": 16,
+      "ctr": 0.889,
+      "cpm": 0.819,
+      "revenue": 1.475
+    },
+    {
+      "date": "2026-12-20",
+      "placement": 34895644,
+      "impression": 4200,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.694,
+      "revenue": 7.115
+    },
+    {
+      "date": "2026-12-20",
+      "placement": 34899999,
+      "impression": 3100,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.44,
+      "revenue": 4.464
+    },
+    {
+      "date": "2026-12-20",
+      "placement": 34900001,
+      "impression": 2000,
+      "clicks": 8,
+      "ctr": 0.4,
+      "cpm": 1.032,
+      "revenue": 2.064
+    },
+    {
+      "date": "2026-12-21",
+      "placement": 34845646,
+      "impression": 2730,
+      "clicks": 33,
+      "ctr": 1.209,
+      "cpm": 1.143,
+      "revenue": 3.12
+    },
+    {
+      "date": "2026-12-21",
+      "placement": 34854561,
+      "impression": 1891,
+      "clicks": 17,
+      "ctr": 0.899,
+      "cpm": 0.819,
+      "revenue": 1.549
+    },
+    {
+      "date": "2026-12-21",
+      "placement": 34895644,
+      "impression": 4410,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.694,
+      "revenue": 7.47
+    },
+    {
+      "date": "2026-12-21",
+      "placement": 34899999,
+      "impression": 3256,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.44,
+      "revenue": 4.688
+    },
+    {
+      "date": "2026-12-21",
+      "placement": 34900001,
+      "impression": 2100,
+      "clicks": 9,
+      "ctr": 0.429,
+      "cpm": 1.032,
+      "revenue": 2.168
+    },
+    {
+      "date": "2026-12-22",
+      "placement": 34845646,
+      "impression": 2496,
+      "clicks": 30,
+      "ctr": 1.202,
+      "cpm": 1.143,
+      "revenue": 2.853
+    },
+    {
+      "date": "2026-12-22",
+      "placement": 34854561,
+      "impression": 1728,
+      "clicks": 16,
+      "ctr": 0.926,
+      "cpm": 0.819,
+      "revenue": 1.415
+    },
+    {
+      "date": "2026-12-22",
+      "placement": 34895644,
+      "impression": 4032,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.694,
+      "revenue": 6.83
+    },
+    {
+      "date": "2026-12-22",
+      "placement": 34899999,
+      "impression": 2976,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.44,
+      "revenue": 4.285
+    },
+    {
+      "date": "2026-12-22",
+      "placement": 34900001,
+      "impression": 1920,
+      "clicks": 7,
+      "ctr": 0.365,
+      "cpm": 1.032,
+      "revenue": 1.982
+    },
+    {
+      "date": "2026-12-23",
+      "placement": 34845646,
+      "impression": 2808,
+      "clicks": 33,
+      "ctr": 1.175,
+      "cpm": 1.143,
+      "revenue": 3.209
+    },
+    {
+      "date": "2026-12-23",
+      "placement": 34854561,
+      "impression": 1944,
+      "clicks": 18,
+      "ctr": 0.926,
+      "cpm": 0.819,
+      "revenue": 1.592
+    },
+    {
+      "date": "2026-12-23",
+      "placement": 34895644,
+      "impression": 4536,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.694,
+      "revenue": 7.684
+    },
+    {
+      "date": "2026-12-23",
+      "placement": 34899999,
+      "impression": 3348,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.44,
+      "revenue": 4.821
+    },
+    {
+      "date": "2026-12-23",
+      "placement": 34900001,
+      "impression": 2160,
+      "clicks": 9,
+      "ctr": 0.417,
+      "cpm": 1.032,
+      "revenue": 2.229
+    },
+    {
+      "date": "2026-12-24",
+      "placement": 34845646,
+      "impression": 2964,
+      "clicks": 35,
+      "ctr": 1.181,
+      "cpm": 1.143,
+      "revenue": 3.388
+    },
+    {
+      "date": "2026-12-24",
+      "placement": 34854561,
+      "impression": 2052,
+      "clicks": 18,
+      "ctr": 0.877,
+      "cpm": 0.819,
+      "revenue": 1.681
+    },
+    {
+      "date": "2026-12-24",
+      "placement": 34895644,
+      "impression": 4788,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.694,
+      "revenue": 8.111
+    },
+    {
+      "date": "2026-12-24",
+      "placement": 34899999,
+      "impression": 3534,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.44,
+      "revenue": 5.089
+    },
+    {
+      "date": "2026-12-24",
+      "placement": 34900001,
+      "impression": 2280,
+      "clicks": 9,
+      "ctr": 0.395,
+      "cpm": 1.032,
+      "revenue": 2.353
+    },
+    {
+      "date": "2026-12-25",
+      "placement": 34845646,
+      "impression": 2860,
+      "clicks": 35,
+      "ctr": 1.224,
+      "cpm": 1.143,
+      "revenue": 3.269
+    },
+    {
+      "date": "2026-12-25",
+      "placement": 34854561,
+      "impression": 1980,
+      "clicks": 18,
+      "ctr": 0.909,
+      "cpm": 0.819,
+      "revenue": 1.622
+    },
+    {
+      "date": "2026-12-25",
+      "placement": 34895644,
+      "impression": 4620,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.694,
+      "revenue": 7.826
+    },
+    {
+      "date": "2026-12-25",
+      "placement": 34899999,
+      "impression": 3410,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.44,
+      "revenue": 4.911
+    },
+    {
+      "date": "2026-12-25",
+      "placement": 34900001,
+      "impression": 2200,
+      "clicks": 9,
+      "ctr": 0.409,
+      "cpm": 1.032,
+      "revenue": 2.27
+    },
+    {
+      "date": "2026-12-26",
+      "placement": 34845646,
+      "impression": 1430,
+      "clicks": 17,
+      "ctr": 1.189,
+      "cpm": 1.143,
+      "revenue": 1.634
+    },
+    {
+      "date": "2026-12-26",
+      "placement": 34854561,
+      "impression": 991,
+      "clicks": 9,
+      "ctr": 0.908,
+      "cpm": 0.819,
+      "revenue": 0.812
+    },
+    {
+      "date": "2026-12-26",
+      "placement": 34895644,
+      "impression": 2310,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.694,
+      "revenue": 3.913
+    },
+    {
+      "date": "2026-12-26",
+      "placement": 34899999,
+      "impression": 1706,
+      "clicks": 0,
+      "ctr": 0,
+      "cpm": 1.44,
+      "revenue": 2.456
+    },
+    {
+      "date": "2026-12-26",
+      "placement": 34900001,
+      "impression": 1100,
+      "clicks": 4,
+      "ctr": 0.364,
+      "cpm": 1.033,
+      "revenue": 1.136
+    }
+  ],
+  "itemCount": 35,
+  "dbLastUpdateTime": "2026-12-27 05:00:00",
+  "dbDateTime": "2026-12-27 05:00:05"
+}

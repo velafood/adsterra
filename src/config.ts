@@ -1,0 +1,157 @@
+import { AdsterraConfigError } from "./adsterra/errors.js";
+import { DEFAULT_BASE_URL, DEFAULT_CACHE_TTL_MS, DEFAULT_MAX_CONCURRENT_STATS, DEFAULT_REQUESTS_PER_MINUTE } from "./adsterra/client.js";
+import {
+  DEFAULT_QUIET_HOURS,
+  DEFAULT_UTC_OFFSET_MINUTES,
+  parseQuietHours,
+} from "./alerts/quiet-hours.js";
+
+export type TransportMode = "live" | "fixture";
+
+export interface AppConfig {
+  transport: TransportMode;
+  apiKey?: string;
+  baseUrl: string;
+  fixturesDir: string;
+  databasePath: string;
+  requestsPerMinute: number;
+  maxConcurrentStats: number;
+  cacheTtlMs: number;
+  telegramBotToken?: string;
+  telegramChatId?: string;
+  /** Worker scheduler tick interval. Default 30_000 ms. */
+  workerTickMs: number;
+  /** Interval for the sync-stats worker job. Default 30 minutes. */
+  statsSyncIntervalMinutes: number;
+  /** Delay before retrying a failed worker job. Default 300_000 ms. */
+  workerRetryDelayMs: number;
+  /** Phase 2: static site factory directories. */
+  sitesDir: string;
+  adsRegistryDir: string;
+  siteDistDir: string;
+  /** Phase 3: quiet hours window in the alert timezone ("HH:MM-HH:MM"); undefined when disabled. */
+  alertQuietHours?: string;
+  /** Minutes offset from UTC for quiet hours (default 420 = WIB). */
+  alertUtcOffsetMinutes: number;
+  /** Phase 3: read-only analytics dashboard. */
+  dashboardHost: string;
+  dashboardPort: number;
+  dashboardUser?: string;
+  dashboardPassword?: string;
+  /** Parallel pages checked per site during deployment verification (1..16). Default 3. */
+  verifyConcurrency: number;
+}
+
+function intFromEnv(value: string | undefined, fallback: number, name: string): number {
+  if (value === undefined || value.trim() === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new AdsterraConfigError(`${name} must be a positive integer, got: ${value}`);
+  }
+  return parsed;
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/**
+ * Transport defaults:
+ * - ADSTERRA_TRANSPORT=live|fixture when set.
+ * - Otherwise live when ADSTERRA_API_KEY is present, fixture when it is not.
+ */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const apiKey = nonEmpty(env.ADSTERRA_API_KEY);
+  const rawTransport = nonEmpty(env.ADSTERRA_TRANSPORT)?.toLowerCase();
+  let transport: TransportMode;
+  if (rawTransport === undefined) {
+    transport = apiKey ? "live" : "fixture";
+  } else if (rawTransport === "live" || rawTransport === "fixture") {
+    transport = rawTransport;
+  } else {
+    throw new AdsterraConfigError(
+      `ADSTERRA_TRANSPORT must be "live" or "fixture", got: ${rawTransport}`,
+    );
+  }
+
+  return {
+    transport,
+    apiKey,
+    baseUrl: nonEmpty(env.ADSTERRA_BASE_URL) ?? DEFAULT_BASE_URL,
+    fixturesDir: nonEmpty(env.ADSTERRA_FIXTURES_DIR) ?? "fixtures",
+    databasePath: nonEmpty(env.DATABASE_PATH) ?? "data/adsterra.db",
+    requestsPerMinute: intFromEnv(
+      env.ADSTERRA_REQUESTS_PER_MINUTE,
+      DEFAULT_REQUESTS_PER_MINUTE,
+      "ADSTERRA_REQUESTS_PER_MINUTE",
+    ),
+    maxConcurrentStats: intFromEnv(
+      env.ADSTERRA_MAX_CONCURRENT_STATS,
+      DEFAULT_MAX_CONCURRENT_STATS,
+      "ADSTERRA_MAX_CONCURRENT_STATS",
+    ),
+    cacheTtlMs: intFromEnv(env.ADSTERRA_CACHE_TTL_MS, DEFAULT_CACHE_TTL_MS, "ADSTERRA_CACHE_TTL_MS"),
+    telegramBotToken: nonEmpty(env.TELEGRAM_BOT_TOKEN),
+    telegramChatId: nonEmpty(env.TELEGRAM_CHAT_ID),
+    workerTickMs: intFromEnv(env.WORKER_TICK_MS, 30_000, "WORKER_TICK_MS"),
+    statsSyncIntervalMinutes: intFromEnv(
+      env.WORKER_SYNC_STATS_MINUTES,
+      30,
+      "WORKER_SYNC_STATS_MINUTES",
+    ),
+    workerRetryDelayMs: intFromEnv(env.WORKER_RETRY_DELAY_MS, 300_000, "WORKER_RETRY_DELAY_MS"),
+    sitesDir: nonEmpty(env.SITES_DIR) ?? "sites",
+    adsRegistryDir: nonEmpty(env.ADS_REGISTRY_DIR) ?? "ads/registry/adsterra",
+    siteDistDir: nonEmpty(env.SITE_DIST_DIR) ?? "dist-sites",
+    ...buildQuietHoursConfig(env),
+    dashboardHost: nonEmpty(env.DASHBOARD_HOST) ?? "127.0.0.1",
+    dashboardPort: intFromEnv(env.DASHBOARD_PORT, 8787, "DASHBOARD_PORT"),
+    dashboardUser: nonEmpty(env.DASHBOARD_USER),
+    dashboardPassword: nonEmpty(env.DASHBOARD_PASSWORD),
+    verifyConcurrency: parseVerifyConcurrency(env.VERIFY_CONCURRENCY),
+  };
+}
+
+function parseVerifyConcurrency(raw: string | undefined): number {
+  const value = intFromEnv(raw, 3, "VERIFY_CONCURRENCY");
+  if (value > 16) {
+    throw new AdsterraConfigError(`VERIFY_CONCURRENCY must be between 1 and 16, got: ${value}`);
+  }
+  return value;
+}
+
+function buildQuietHoursConfig(env: NodeJS.ProcessEnv): {
+  alertQuietHours?: string;
+  alertUtcOffsetMinutes: number;
+} {
+  const rawOffset = env.ALERT_UTC_OFFSET_MINUTES?.trim();
+  let offset = DEFAULT_UTC_OFFSET_MINUTES;
+  if (rawOffset !== undefined && rawOffset !== "") {
+    const parsed = Number(rawOffset);
+    if (!Number.isInteger(parsed)) {
+      throw new AdsterraConfigError(
+        `ALERT_UTC_OFFSET_MINUTES harus bilangan bulat, got: ${rawOffset}`,
+      );
+    }
+    offset = parsed;
+  }
+  const raw =
+    env.ALERT_QUIET_HOURS === undefined ? DEFAULT_QUIET_HOURS : env.ALERT_QUIET_HOURS.trim();
+  // Validate early so a bad window fails at startup rather than inside a job.
+  const rule = parseQuietHours(raw, offset);
+  const lowered = raw.toLowerCase();
+  const disabled = lowered === "" || lowered === "off" || lowered === "none" || lowered === "false";
+  return {
+    ...(rule !== null && !disabled ? { alertQuietHours: raw } : {}),
+    alertUtcOffsetMinutes: offset,
+  };
+}
+
+export function assertLiveReady(config: AppConfig): void {
+  if (config.transport === "live" && !config.apiKey) {
+    throw new AdsterraConfigError(
+      "ADSTERRA_API_KEY is required in live mode. Create a token in the publisher dashboard (Settings -> API) or use fixture mode.",
+    );
+  }
+}

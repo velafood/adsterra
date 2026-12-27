@@ -1,0 +1,12 @@
+# Optional: publish the read-only dashboard on a domain with HTTPS + Basic Auth.
+# 1) sudo apt-get install -y caddy
+# 2) caddy hash-password --plaintext 'GANTI_PASSWORD_ANDA'   -> copy hash below
+# 3) Point dashboard.example.com DNS A/AAAA record to this server IP
+# 4) sudo cp deploy/Caddyfile.example /etc/caddy/Caddyfile && sudo systemctl reload caddy
+dashboard.example.com {
+	encode zstd gzip
+	basic_auth {
+		admin $2a$14$REPLACE_WITH_caddy_hash_password_OUTPUT
+	}
+	reverse_proxy 127.0.0.1:8787
+}

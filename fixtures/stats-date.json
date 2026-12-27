@@ -1,0 +1,63 @@
+{
+  "items": [
+    {
+      "date": "2026-12-20",
+      "impression": 13700,
+      "clicks": 55,
+      "ctr": 0.401,
+      "cpm": 1.32,
+      "revenue": 18.089
+    },
+    {
+      "date": "2026-12-21",
+      "impression": 14387,
+      "clicks": 59,
+      "ctr": 0.41,
+      "cpm": 1.32,
+      "revenue": 18.995
+    },
+    {
+      "date": "2026-12-22",
+      "impression": 13152,
+      "clicks": 53,
+      "ctr": 0.403,
+      "cpm": 1.32,
+      "revenue": 17.365
+    },
+    {
+      "date": "2026-12-23",
+      "impression": 14796,
+      "clicks": 60,
+      "ctr": 0.406,
+      "cpm": 1.32,
+      "revenue": 19.535
+    },
+    {
+      "date": "2026-12-24",
+      "impression": 15618,
+      "clicks": 62,
+      "ctr": 0.397,
+      "cpm": 1.32,
+      "revenue": 20.622
+    },
+    {
+      "date": "2026-12-25",
+      "impression": 15070,
+      "clicks": 62,
+      "ctr": 0.411,
+      "cpm": 1.32,
+      "revenue": 19.898
+    },
+    {
+      "date": "2026-12-26",
+      "impression": 7537,
+      "clicks": 30,
+      "ctr": 0.398,
+      "cpm": 1.32,
+      "revenue": 9.951
+    }
+  ],
+  "itemCount": 7,
+  "dbLastUpdateTime": "2026-12-27 05:00:00",
+  "dbDateTime": "2026-12-27 05:00:05"
+}
