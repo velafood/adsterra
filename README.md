@@ -2,7 +2,7 @@
 
 Otomasi publisher Adsterra dengan **Adsterra Publisher API v3** + **SQLite** + **CLI + worker scheduler** + **static site factory dengan auto-inject kode iklan & verifikasi deploy** + **analytics, rekomendasi optimasi, dan dashboard web**, dibangun dengan **Node.js + TypeScript**.
 
-Status: **Phase 0, 1, 2, dan 3 selesai** — API client, fixture mode (tanpa akun/token), sync inventory + stats + sub-id, laporan harian & mingguan, engine alert + dedupe + quiet hours, notifikasi Telegram, worker scheduler (retry/catch-up/lease), audit log API, site factory statis (validasi, build, inject iklan), aktivasi human-in-the-loop, verifikasi deploy berbasis browser (Playwright), riwayat deployment di SQLite, analytics portofolio multi-situs + rekomendasi optimasi + export CSV, dashboard web read-only, dan **207 unit test**. Belum ada panggilan ke API live karena token belum ada; semua perilaku diuji dengan mock + fixture (bentuk respons mengikuti `docs/adsterra-publishers-api.yml`).
+Status: **Phase 0, 1, 2, dan 3 selesai** — API client, fixture mode (tanpa akun/token), sync inventory + stats + sub-id, laporan harian & mingguan, engine alert + dedupe + quiet hours, notifikasi Telegram, worker scheduler (retry/catch-up/lease), audit log API, site factory statis (validasi, build, inject iklan), aktivasi human-in-the-loop, verifikasi deploy berbasis browser (Playwright), riwayat deployment di SQLite, analytics portofolio multi-situs + rekomendasi optimasi + export CSV, dashboard web read-only, dan **213 unit test**. Belum ada panggilan ke API live karena token belum ada; semua perilaku diuji dengan mock + fixture (bentuk respons mengikuti `docs/adsterra-publishers-api.yml`).
 
 > ⚠️ **Compliance:** sistem ini hanya mengotomasi operasional publisher (inventory, statistik, laporan, alert, konten situs, deploy kode iklan). Tidak boleh membuat traffic/impression/klik palsu (bot, proxy/VPN/Tor, insentif, iframe) — Adsterra melarangnya dan akun bisa di-ban. Snippet di `ads/registry/adsterra/` saat ini adalah **fixture** (bukan kode Adsterra asli); ganti dengan snippet dari dashboard sebelum produksi.
 
@@ -10,7 +10,7 @@ Status: **Phase 0, 1, 2, dan 3 selesai** — API client, fixture mode (tanpa aku
 
 ```bash
 npm install
-npm test                 # 207 tests
+npm test                 # 213 tests
 npm run demo             # Phase 0: sync + laporan harian -> data/demo.db
 npm run demo:phase1      # Phase 1: worker tick + laporan harian/mingguan + alert -> data/demo-phase1.db
 npm run demo:phase2      # Phase 2: validate -> build (inject iklan) -> verify (Chromium lokal) -> data/demo-phase2/
@@ -237,7 +237,7 @@ sites/                   situs statis: example-tech.com (active), example-life.c
 fixtures/                data JSON deterministik untuk mode fixture
 scripts/                 gen-fixtures.mjs, demo.ts, demo-phase1.ts, demo-phase2.ts, demo-phase3.ts, oracle-grab.sh
 .github/workflows/       deploy-sites.yml (validate → build → deploy Cloudflare Pages)
-tests/                   207 unit test (vitest), termasuk test Playwright nyata (skip otomatis bila Chromium tidak ada)
+tests/                   213 unit test (vitest), termasuk test Playwright nyata (skip otomatis bila Chromium tidak ada)
 deploy/                  setup-vps.sh, adsterra-worker.service, adsterra-dashboard.service,
                          backup-db.sh, Caddyfile.example
 docs/

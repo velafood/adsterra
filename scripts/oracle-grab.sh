@@ -22,6 +22,7 @@
 set -euo pipefail
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
+squash() { printf '%s' "${1:-}" | tr '\n' ' ' | sed -E 's/[[:space:]]+/ /g' | cut -c1-"${2:-300}"; }
 
 notify() {
   if [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
@@ -130,7 +131,11 @@ while [ "$MAX_ATTEMPTS" -eq 0 ] || [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
         name="${DISPLAY_PREFIX}-$(date -u +%Y%m%d%H%M%S)"
         log "Percobaan ${attempt}: ${SHAPE} ${ocpus} OCPU/${mem} GB di ${ad}${fd:+ / ${fd}}"
 
+        # --no-retry: OCI SDK retries 5xx (including "Out of host capacity") for ~100s per call.
         launch_args=(
+          --no-retry
+          --connection-timeout 10
+          --read-timeout 45
           compute instance launch
           --compartment-id "$OCI_COMPARTMENT_ID"
           --availability-domain "$ad"
@@ -164,13 +169,13 @@ while [ "$MAX_ATTEMPTS" -eq 0 ] || [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
           log "  penuh (Out of host capacity)"
           continue
         fi
-        if printf '%s' "$out" | grep -qiE 'TooManyRequests|ServiceUnavailable|InternalError|timed out|connection reset|502|503|504'; then
-          log "  error sementara: $(printf '%s' "$out" | tail -2 | tr '\n' ' ' | cut -c1-200)"
+        if printf '%s' "$out" | grep -qiE 'TooManyRequests|ServiceUnavailable|InternalError|InternalServerError|RequestTimeout|timed out|timeout|connection reset|connection refused|connection aborted'; then
+          log "  error sementara: $(squash "$out" 300)"
           continue
         fi
 
-        log "  HARD ERROR: $(printf '%s' "$out" | tail -5 | tr '\n' ' ' | cut -c1-400)"
-        notify "❌ Oracle grabber error (bukan kapasitas): $(printf '%s' "$out" | tail -2 | tr '\n' ' ' | cut -c1-280)"
+        log "  HARD ERROR: $(squash "$out" 400)"
+        notify "❌ Oracle grabber error (bukan kapasitas): $(squash "$out" 280)"
         exit 2
       done
     done

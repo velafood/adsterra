@@ -1,6 +1,6 @@
 # Arsitektur Sistem Otomasi Publisher Adsterra
 
-Dokumen ini adalah catatan desain hidup untuk robot publisher Adsterra (kombinasi **a: monitoring/otomasi operasional** dan **b: auto-build banyak website konten**). **Phase 0, Phase 1, Phase 2, dan Phase 3 sudah diimplementasikan dan teruji (207 unit test).** Fitur lanjutan skala besar (Postgres, multi-akun, otomasi Cloudflare API) terdaftar sebagai opsional/berikutnya.
+Dokumen ini adalah catatan desain hidup untuk robot publisher Adsterra (kombinasi **a: monitoring/otomasi operasional** dan **b: auto-build banyak website konten**). **Phase 0, Phase 1, Phase 2, dan Phase 3 sudah diimplementasikan dan teruji (213 unit test).** Fitur lanjutan skala besar (Postgres, multi-akun, otomasi Cloudflare API) terdaftar sebagai opsional/berikutnya.
 
 ## 1. Prinsip & batasan
 

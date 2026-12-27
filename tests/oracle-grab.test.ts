@@ -9,6 +9,13 @@ const SCRIPT = path.resolve("scripts/oracle-grab.sh");
 const MOCK_OCI = `#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >> "\${MOCK_LOG}"
+# Strip OCI CLI global flags (e.g. --no-retry --connection-timeout 10 --read-timeout 45) before the command.
+while [ $# -gt 0 ] && [[ "$1" == --* ]]; do
+  case "$1" in
+    --connection-timeout|--read-timeout|--max-retries) shift 2 ;;
+    *) shift ;;
+  esac
+done
 if [ "$1" = "compute" ] && [ "$2" = "instance" ] && [ "$3" = "list" ]; then
   if [ "\${MOCK_MODE}" = "existing" ]; then
     echo '{"data":[{"id":"ocid1.instance.existing","display-name":"adsterra-a1-20260101000000","lifecycle-state":"RUNNING"}]}'

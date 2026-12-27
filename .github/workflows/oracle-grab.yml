@@ -2,6 +2,8 @@ name: Oracle Always Free A1 capacity grabber
 
 # Mencoba launch VM.Standard.A1.Flex di home region (Batam) tiap 30 menit sampai dapat slot.
 # Mencoba kandidat shape (1/6 lalu 2/12) di semua Availability Domain x Fault Domain.
+# Memakai OCI REST API langsung via Node (scripts/oracle-grab.mjs) — tanpa install OCI CLI/Python,
+# satu run selesai < 1 menit sehingga hemat kuota GitHub Actions (dibulatkan 1 menit per job).
 # Butuh secrets yang dijelaskan di docs/oracle-always-free.md.
 on:
   schedule:
@@ -22,37 +24,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install OCI CLI
-        run: pip install --quiet oci-cli
-
-      - name: Configure OCI credentials
-        env:
-          OCI_CLI_USER: ${{ secrets.OCI_USER_OCID }}
-          OCI_CLI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
-          OCI_CLI_TENANCY: ${{ secrets.OCI_TENANCY_OCID }}
-          OCI_CLI_REGION: ${{ secrets.OCI_REGION }}
-          OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_PRIVATE_KEY }}
-        run: |
-          mkdir -p "${HOME}/.oci"
-          printf '%s\n' "${OCI_CLI_KEY_CONTENT}" > "${HOME}/.oci/oci_api_key.pem"
-          chmod 600 "${HOME}/.oci/oci_api_key.pem"
-          cat > "${HOME}/.oci/config" <<EOF
-          [DEFAULT]
-          user=${OCI_CLI_USER}
-          fingerprint=${OCI_CLI_FINGERPRINT}
-          tenancy=${OCI_CLI_TENANCY}
-          region=${OCI_CLI_REGION}
-          key_file=${HOME}/.oci/oci_api_key.pem
-          EOF
-          chmod 600 "${HOME}/.oci/config"
-
       - name: Try to launch VM.Standard.A1.Flex (Always Free, Batam)
         continue-on-error: true
         env:
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+          OCI_CLI_PRIVATE_KEY: ${{ secrets.OCI_CLI_PRIVATE_KEY }}
           OCI_COMPARTMENT_ID: ${{ secrets.OCI_COMPARTMENT_ID || secrets.OCI_TENANCY_OCID }}
           OCI_SUBNET_ID: ${{ secrets.OCI_SUBNET_ID }}
           OCI_IMAGE_ID: ${{ secrets.OCI_IMAGE_ID }}
@@ -61,7 +40,6 @@ jobs:
           OCI_BOOT_VOLUME_GB: ${{ vars.OCI_BOOT_VOLUME_GB || '50' }}
           OCI_TRY_FAULT_DOMAINS: ${{ vars.OCI_TRY_FAULT_DOMAINS || '1' }}
           OCI_FAULT_DOMAINS: ${{ vars.OCI_FAULT_DOMAINS || '' }}
-          OCI_MAX_ATTEMPTS: "1"
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: bash scripts/oracle-grab.sh
+        run: node scripts/oracle-grab.mjs
