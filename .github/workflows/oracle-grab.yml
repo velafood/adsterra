@@ -40,6 +40,7 @@ jobs:
           OCI_BOOT_VOLUME_GB: ${{ vars.OCI_BOOT_VOLUME_GB || '50' }}
           OCI_TRY_FAULT_DOMAINS: ${{ vars.OCI_TRY_FAULT_DOMAINS || '1' }}
           OCI_FAULT_DOMAINS: ${{ vars.OCI_FAULT_DOMAINS || '' }}
+          OCI_ATTEMPTS_PER_RUN: ${{ vars.OCI_ATTEMPTS_PER_RUN || '1' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: node scripts/oracle-grab.mjs

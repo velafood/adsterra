@@ -16,6 +16,8 @@
 //   OCI_SHAPE (default VM.Standard.A1.Flex), OCI_SHAPE_CONFIGS (default "1:6,2:12"),
 //   OCI_DISPLAY_PREFIX (default adsterra-a1), OCI_BOOT_VOLUME_GB (default 50),
 //   OCI_TRY_FAULT_DOMAINS (default 1), OCI_FAULT_DOMAINS (comma list override),
+//   OCI_ATTEMPTS_PER_RUN (default 1; launch attempts per run — keep 1 to avoid tenant 429),
+//   OCI_CANDIDATE_START (default GITHUB_RUN_NUMBER / time-based rotation),
 //   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, OCI_API_BASE, OCI_IDENTITY_BASE (tests/mirrors)
 
 import crypto from "node:crypto";
@@ -76,7 +78,7 @@ export function classifyOciError(status, body, rawText = "") {
   if (/out of host capacity|out of capacity|OutOfHostCapacity/i.test(`${code} ${message}`)) {
     return "capacity";
   }
-  if (status === 429 || code === "TooManyRequests") return "transient";
+  if (status === 429 || code === "TooManyRequests") return "ratelimit";
   if (status >= 500 && status !== 501) return "transient";
   if (/InternalError|InternalServerError|ServiceUnavailable|RequestTimeout/i.test(code)) {
     return "transient";
@@ -366,7 +368,8 @@ export async function runGrab(env = process.env, deps = {}) {
   }
   log(`Image: ${imageId}`);
 
-  // 4) Retry pass: smallest shape first, across ADs and fault domains.
+  // 4) Build candidates: smallest shape first, across ADs × fault domains (plus optional no-FD).
+  const candidates = [];
   for (const { ocpus, mem } of configs) {
     for (const ad of ads) {
       let faultDomains;
@@ -382,56 +385,86 @@ export async function runGrab(env = process.env, deps = {}) {
           faultDomains = [];
         }
       }
-      const candidates = faultDomains.length > 0 ? faultDomains : [null];
-
-      for (const fd of candidates) {
-        const name = `${displayPrefix}-${new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}`;
-        log(`Percobaan: ${shape} ${ocpus} OCPU/${mem} GB di ${ad}${fd ? ` / ${fd}` : ""}`);
-        const payload = {
-          compartmentId,
-          availabilityDomain: ad,
-          shape,
-          shapeConfig: { ocpus, memoryInGBs: mem },
-          subnetId: env.OCI_SUBNET_ID,
-          imageId,
-          displayName: name,
-          bootVolumeSizeInGBs: bootVolumeGb,
-          metadata: { ssh_authorized_keys: env.OCI_SSH_PUBLIC_KEY },
-          ...(fd ? { faultDomain: fd } : {}),
-        };
-
-        let res;
-        try {
-          res = await client.launchInstance(payload);
-        } catch (err) {
-          log(`  error sementara (network): ${squash(err instanceof Error ? err.message : String(err), 200)}`);
-          continue;
-        }
-
-        if (res.ok) {
-          const instanceId = res.body?.id ?? res.body?.data?.id ?? "";
-          log(`SUCCESS: ${name} dibuat (${ocpus} OCPU/${mem} GB, ${ad}${fd ? ` / ${fd}` : ""}) instance=${instanceId}`);
-          await notify(
-            `✅ Oracle A1 slot didapat! ${name} (${ocpus} OCPU/${mem} GB, ${ad}${fd ? ` / ${fd}` : ""}) instance OCID: ${instanceId || "?"}. Cek OCI Console untuk IP publik lalu jalankan deploy/setup-vps.sh.`,
-          );
-          return 0;
-        }
-
-        const kind = classifyOciError(res.status, res.body, res.text);
-        const summary = squash(`${res.body?.code ?? ""} ${res.body?.message ?? res.text}`, 260);
-        if (kind === "capacity") {
-          log("  penuh (Out of host capacity)");
-          continue;
-        }
-        if (kind === "transient") {
-          log(`  error sementara (HTTP ${res.status}): ${summary}`);
-          continue;
-        }
-        log(`  HARD ERROR (HTTP ${res.status}): ${summary}`);
-        await notify(`❌ Oracle grabber error (bukan kapasitas): HTTP ${res.status} ${summary}`);
-        return 2;
-      }
+      const fds = faultDomains.length > 0 ? faultDomains : [null];
+      for (const fd of fds) candidates.push({ ocpus, mem, ad, fd });
     }
+  }
+
+  // 5) Launch a small number of attempts per run, rotating the starting candidate.
+  // OCI aggressively rate-limits LaunchInstance (HTTP 429 "Too many requests for the tenant"),
+  // so the default is ONE launch attempt per scheduled run; rotation covers all candidates over time.
+  const total = candidates.length;
+  const attemptsRaw = env.OCI_ATTEMPTS_PER_RUN?.trim() || "1";
+  let attemptsPerRun = Number(attemptsRaw);
+  if (!Number.isInteger(attemptsPerRun) || attemptsPerRun < 1) {
+    throw new Error(`OCI_ATTEMPTS_PER_RUN tidak valid: ${attemptsRaw}`);
+  }
+  attemptsPerRun = Math.min(attemptsPerRun, total);
+
+  let startRaw;
+  if (env.OCI_CANDIDATE_START !== undefined && env.OCI_CANDIDATE_START.trim() !== "") {
+    startRaw = Number(env.OCI_CANDIDATE_START);
+  } else if (env.GITHUB_RUN_NUMBER) {
+    startRaw = Number(env.GITHUB_RUN_NUMBER);
+  } else {
+    startRaw = Math.floor(Date.now() / 60000);
+  }
+  const startIndex = Number.isFinite(startRaw) ? ((Math.trunc(startRaw) % total) + total) % total : 0;
+  log(
+    `Kandidat: ${total} kombinasi | percobaan/run: ${attemptsPerRun} | mulai indeks ${startIndex}`,
+  );
+
+  for (let offset = 0; offset < attemptsPerRun; offset += 1) {
+    const { ocpus, mem, ad, fd } = candidates[(startIndex + offset) % total];
+    const name = `${displayPrefix}-${new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}`;
+    log(`Percobaan: ${shape} ${ocpus} OCPU/${mem} GB di ${ad}${fd ? ` / ${fd}` : ""}`);
+    const payload = {
+      compartmentId,
+      availabilityDomain: ad,
+      shape,
+      shapeConfig: { ocpus, memoryInGBs: mem },
+      subnetId: env.OCI_SUBNET_ID,
+      imageId,
+      displayName: name,
+      bootVolumeSizeInGBs: bootVolumeGb,
+      metadata: { ssh_authorized_keys: env.OCI_SSH_PUBLIC_KEY },
+      ...(fd ? { faultDomain: fd } : {}),
+    };
+
+    let res;
+    try {
+      res = await client.launchInstance(payload);
+    } catch (err) {
+      log(`  error sementara (network): ${squash(err instanceof Error ? err.message : String(err), 200)}`);
+      continue;
+    }
+
+    if (res.ok) {
+      const instanceId = res.body?.id ?? res.body?.data?.id ?? "";
+      log(`SUCCESS: ${name} dibuat (${ocpus} OCPU/${mem} GB, ${ad}${fd ? ` / ${fd}` : ""}) instance=${instanceId}`);
+      await notify(
+        `✅ Oracle A1 slot didapat! ${name} (${ocpus} OCPU/${mem} GB, ${ad}${fd ? ` / ${fd}` : ""}) instance OCID: ${instanceId || "?"}. Cek OCI Console untuk IP publik lalu jalankan deploy/setup-vps.sh.`,
+      );
+      return 0;
+    }
+
+    const kind = classifyOciError(res.status, res.body, res.text);
+    const summary = squash(`${res.body?.code ?? ""} ${res.body?.message ?? res.text}`, 260);
+    if (kind === "capacity") {
+      log("  penuh (Out of host capacity)");
+      continue;
+    }
+    if (kind === "ratelimit") {
+      log(`  terkena rate limit (HTTP ${res.status}): ${summary} — berhenti untuk run ini`);
+      return 0;
+    }
+    if (kind === "transient") {
+      log(`  error sementara (HTTP ${res.status}): ${summary}`);
+      continue;
+    }
+    log(`  HARD ERROR (HTTP ${res.status}): ${summary}`);
+    await notify(`❌ Oracle grabber error (bukan kapasitas): HTTP ${res.status} ${summary}`);
+    return 2;
   }
 
   log("Belum ada slot pada run ini.");

@@ -74,6 +74,10 @@ async function withMockServer<T>(
         return;
       }
       if (method === "POST" && url.startsWith("/20160918/instances")) {
+        if (mode === "ratelimit") {
+          json(429, { code: "TooManyRequests", message: "Too many requests for the tenant" });
+          return;
+        }
         if (mode === "hard-error") {
           json(401, { code: "NotAuthenticated", message: "The required information to complete authentication was not provided" });
           return;
@@ -120,6 +124,8 @@ function runNodeScript(
         OCI_SHAPE_CONFIGS: "1:6,2:12",
         OCI_DISPLAY_PREFIX: "adsterra-a1",
         OCI_BOOT_VOLUME_GB: "50",
+        OCI_ATTEMPTS_PER_RUN: "6",
+        OCI_CANDIDATE_START: "0",
         TELEGRAM_BOT_TOKEN: "",
         TELEGRAM_CHAT_ID: "",
         ...extraEnv,
@@ -231,13 +237,57 @@ describe("scripts/oracle-grab.mjs (OCI REST API direct + request signing)", () =
     });
   });
 
+  it("defaults to one launch attempt per run and rotates the candidate by start index", async () => {
+    await withMockServer("all-full", async (baseUrl, requests) => {
+      const run = await runNodeScript(baseUrl, {
+        OCI_ATTEMPTS_PER_RUN: "1",
+        OCI_CANDIDATE_START: "1",
+        GITHUB_RUN_NUMBER: "",
+      });
+      expect(run.code).toBe(0);
+      expect(run.output).toContain("Belum ada slot pada run ini.");
+      const posts = requests.filter((r) => r.method === "POST");
+      expect(posts).toHaveLength(1);
+      // Candidate index 1 = 1 OCPU/6 GB at FAULT-DOMAIN-2.
+      expect(posts[0]!.body).toMatchObject({
+        faultDomain: "FAULT-DOMAIN-2",
+        shapeConfig: { ocpus: 1, memoryInGBs: 6 },
+      });
+      requests.length = 0;
+
+      const rotated = await runNodeScript(baseUrl, {
+        OCI_ATTEMPTS_PER_RUN: "1",
+        OCI_CANDIDATE_START: "4",
+        GITHUB_RUN_NUMBER: "",
+      });
+      expect(rotated.code).toBe(0);
+      const rotatedPosts = requests.filter((r) => r.method === "POST");
+      expect(rotatedPosts).toHaveLength(1);
+      // Candidate index 4 = 2 OCPU/12 GB at FAULT-DOMAIN-2.
+      expect(rotatedPosts[0]!.body).toMatchObject({
+        faultDomain: "FAULT-DOMAIN-2",
+        shapeConfig: { ocpus: 2, memoryInGBs: 12 },
+      });
+    });
+  });
+
+  it("stops the run immediately on HTTP 429 rate limit instead of hammering OCI", async () => {
+    await withMockServer("ratelimit", async (baseUrl, requests) => {
+      const run = await runNodeScript(baseUrl); // attempts=6, start=0
+      expect(run.code).toBe(0);
+      expect(run.output).toContain("terkena rate limit (HTTP 429)");
+      expect(run.output).toContain("berhenti untuk run ini");
+      expect(requests.filter((r) => r.method === "POST")).toHaveLength(1);
+    });
+  });
+
   it("classifies OCI error bodies correctly", async () => {
     const mod = (await import(new URL("../scripts/oracle-grab.mjs", import.meta.url).href)) as {
       classifyOciError: (status: number, body: unknown, raw?: string) => string;
     };
     expect(mod.classifyOciError(500, { code: "InternalError", message: "Out of host capacity." })).toBe("capacity");
-    expect(mod.classifyOciError(500, { code: "OutOfHostCapacity", message: "full" })).toBe("capacity");
-    expect(mod.classifyOciError(429, { code: "TooManyRequests", message: "slow down" })).toBe("transient");
+    expect(mod.classifyOciError(500, { code: "InternalError", message: "out of capacity" })).toBe("capacity");
+    expect(mod.classifyOciError(429, { code: "TooManyRequests", message: "slow down" })).toBe("ratelimit");
     expect(mod.classifyOciError(503, { code: "ServiceUnavailable", message: "try later" })).toBe("transient");
     expect(mod.classifyOciError(401, { code: "NotAuthenticated", message: "bad key" })).toBe("hard");
     expect(mod.classifyOciError(400, { code: "LimitExceeded", message: "limit" })).toBe("hard");

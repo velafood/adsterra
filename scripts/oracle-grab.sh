@@ -169,7 +169,11 @@ while [ "$MAX_ATTEMPTS" -eq 0 ] || [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
           log "  penuh (Out of host capacity)"
           continue
         fi
-        if printf '%s' "$out" | grep -qiE 'TooManyRequests|ServiceUnavailable|InternalError|InternalServerError|RequestTimeout|timed out|timeout|connection reset|connection refused|connection aborted'; then
+        if printf '%s' "$out" | grep -qiE 'TooManyRequests|Too many requests'; then
+          log "  terkena rate limit (429) — berhenti untuk run ini"
+          exit 0
+        fi
+        if printf '%s' "$out" | grep -qiE 'ServiceUnavailable|InternalError|InternalServerError|RequestTimeout|timed out|timeout|connection reset|connection refused|connection aborted'; then
           log "  error sementara: $(squash "$out" 300)"
           continue
         fi
