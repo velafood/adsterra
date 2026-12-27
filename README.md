@@ -2,7 +2,7 @@
 
 Otomasi publisher Adsterra dengan **Adsterra Publisher API v3** + **SQLite** + **CLI + worker scheduler** + **static site factory dengan auto-inject kode iklan & verifikasi deploy** + **analytics, rekomendasi optimasi, dan dashboard web**, dibangun dengan **Node.js + TypeScript**.
 
-Status: **Phase 0, 1, 2, dan 3 selesai** — API client, fixture mode (tanpa akun/token), sync inventory + stats + sub-id, laporan harian & mingguan, engine alert + dedupe + quiet hours, notifikasi Telegram, worker scheduler (retry/catch-up/lease), audit log API, site factory statis (validasi, build, inject iklan), aktivasi human-in-the-loop, verifikasi deploy berbasis browser (Playwright), riwayat deployment di SQLite, analytics portofolio multi-situs + rekomendasi optimasi + export CSV, dashboard web read-only, dan **215 unit test**. Belum ada panggilan ke API live karena token belum ada; semua perilaku diuji dengan mock + fixture (bentuk respons mengikuti `docs/adsterra-publishers-api.yml`).
+Status: **Phase 0, 1, 2, dan 3 selesai** — API client, fixture mode (tanpa akun/token), sync inventory + stats + sub-id, laporan harian & mingguan, engine alert + dedupe + quiet hours, notifikasi Telegram, worker scheduler (retry/catch-up/lease), audit log API, site factory statis (validasi, build, inject iklan), aktivasi human-in-the-loop, verifikasi deploy berbasis browser (Playwright), riwayat deployment di SQLite, analytics portofolio multi-situs + rekomendasi optimasi + export CSV, dashboard web read-only, dan **217 unit test**. Belum ada panggilan ke API live karena token belum ada; semua perilaku diuji dengan mock + fixture (bentuk respons mengikuti `docs/adsterra-publishers-api.yml`).
 
 > ⚠️ **Compliance:** sistem ini hanya mengotomasi operasional publisher (inventory, statistik, laporan, alert, konten situs, deploy kode iklan). Tidak boleh membuat traffic/impression/klik palsu (bot, proxy/VPN/Tor, insentif, iframe) — Adsterra melarangnya dan akun bisa di-ban. Snippet di `ads/registry/adsterra/` saat ini adalah **fixture** (bukan kode Adsterra asli); ganti dengan snippet dari dashboard sebelum produksi.
 
@@ -10,7 +10,7 @@ Status: **Phase 0, 1, 2, dan 3 selesai** — API client, fixture mode (tanpa aku
 
 ```bash
 npm install
-npm test                 # 215 tests
+npm test                 # 217 tests
 npm run demo             # Phase 0: sync + laporan harian -> data/demo.db
 npm run demo:phase1      # Phase 1: worker tick + laporan harian/mingguan + alert -> data/demo-phase1.db
 npm run demo:phase2      # Phase 2: validate -> build (inject iklan) -> verify (Chromium lokal) -> data/demo-phase2/
@@ -78,6 +78,8 @@ npx tsx src/cli.ts alerts check --date 2026-12-26 --ignore-quiet-hours
 
 ### Dashboard web (`src/dashboard/`, zero-dependency, server-rendered)
 Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:http` dan database SQLite yang sudah ada.
+
+**Online (snapshot statis):** https://velafood.github.io/adsterra/ — di-deploy otomatis oleh `.github/workflows/deploy-dashboard-pages.yml` dari `scripts/export-dashboard-pages.ts` (semua halaman + rentang 7/14/30/90 hari, JSON, dan CSV). Karena GitHub Pages hanya hosting statis, snapshot saat ini memakai data **fixture/demo** dan tidak memakai Basic Auth; dashboard live interaktif (Node + SQLite + Basic Auth) tetap dijalankan di VPS/Oracle lewat `docs/deploy-vps.md`.
 
 | Route | Isi |
 |---|---|
@@ -237,7 +239,7 @@ sites/                   situs statis: example-tech.com (active), example-life.c
 fixtures/                data JSON deterministik untuk mode fixture
 scripts/                 gen-fixtures.mjs, demo.ts, demo-phase1.ts, demo-phase2.ts, demo-phase3.ts, oracle-grab.sh
 .github/workflows/       deploy-sites.yml (validate → build → deploy Cloudflare Pages)
-tests/                   215 unit test (vitest), termasuk test Playwright nyata (skip otomatis bila Chromium tidak ada)
+tests/                   217 unit test (vitest), termasuk test Playwright nyata (skip otomatis bila Chromium tidak ada)
 deploy/                  setup-vps.sh, adsterra-worker.service, adsterra-dashboard.service,
                          backup-db.sh, Caddyfile.example
 docs/

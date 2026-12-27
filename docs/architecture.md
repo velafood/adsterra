@@ -1,6 +1,6 @@
 # Arsitektur Sistem Otomasi Publisher Adsterra
 
-Dokumen ini adalah catatan desain hidup untuk robot publisher Adsterra (kombinasi **a: monitoring/otomasi operasional** dan **b: auto-build banyak website konten**). **Phase 0, Phase 1, Phase 2, dan Phase 3 sudah diimplementasikan dan teruji (215 unit test).** Fitur lanjutan skala besar (Postgres, multi-akun, otomasi Cloudflare API) terdaftar sebagai opsional/berikutnya.
+Dokumen ini adalah catatan desain hidup untuk robot publisher Adsterra (kombinasi **a: monitoring/otomasi operasional** dan **b: auto-build banyak website konten**). **Phase 0, Phase 1, Phase 2, dan Phase 3 sudah diimplementasikan dan teruji (217 unit test).** Fitur lanjutan skala besar (Postgres, multi-akun, otomasi Cloudflare API) terdaftar sebagai opsional/berikutnya.
 
 ## 1. Prinsip & batasan
 
@@ -213,7 +213,7 @@ Rule-based, deterministik, dengan ID stabil & prioritas (`high`/`medium`/`low`),
 ## 9. Deployment
 
 - **Worker**: 1 VPS kecil / Docker / pm2 / systemd, `npm run worker`; SQLite di `data/adsterra.db`; backup = copy file DB.
-- **Dashboard**: `npx tsx src/cli.ts dashboard` (proses terpisah atau systemd unit sendiri), bind `127.0.0.1` + reverse proxy (Caddy/Nginx) atau Basic Auth; read-only sehingga aman dijalankan berdampingan dengan worker.
+- **Dashboard**: `npx tsx src/cli.ts dashboard` (proses terpisah atau systemd unit sendiri), bind `127.0.0.1` + reverse proxy (Caddy/Nginx) atau Basic Auth; read-only sehingga aman dijalankan berdampingan dengan worker. Untuk pratinjau publik gratis, `scripts/export-dashboard-pages.ts` me-render server yang sama menjadi snapshot statis (HTML/JSON/CSV, link disesuaikan ke base path) dan workflow `.github/workflows/deploy-dashboard-pages.yml` men-deploy-nya ke GitHub Pages (`https://velafood.github.io/adsterra/`) — tanpa Basic Auth dan memakai data fixture/demo sampai API live tersambung di VPS.
 - **Situs**: build dari repo yang sama (atau CI), deploy ke Cloudflare Pages; `deployUrl` diisi di `site.config.json` agar worker bisa verifikasi live.
 - Edit `site.config.json` (status/placementId/domainId) adalah langkah manusia; CLI `site activate` menulis file dengan validasi ketat.
 - **Quiet hours**: atur `ALERT_QUIET_HOURS` (default `22:00-07:00` WIB, `off` untuk menonaktifkan); alert critical tetap dikirim 24 jam.
