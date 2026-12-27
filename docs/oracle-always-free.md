@@ -21,8 +21,8 @@ Oracle tidak punya API publik untuk mengecek "slot kosong"; satu-satunya cara ad
 
 | Nilai | Cara mengambil |
 |---|---|
-| **OCI_COMPARTMENT_ID** | Identity & Security → Compartments → salinan OCID compartment (boleh juga tenancy OCID) |
-| **OCI_SUBNET_ID** | Networking → Virtual Cloud Networks → pilih VCN → klik subnet → copy OCID (mis. subnet publik di Batam) |
+| **OCI_COMPARTMENT_ID** | Opsional — boleh diisi **tenancy OCID** (nilai `tenancy=...` dari config preview API key; = root compartment). Jika dibiarkan kosong di GitHub Secrets, workflow otomatis memakai `OCI_TENANCY_OCID`. Kalau mau compartment khusus: Identity & Security → Compartments → pilih compartment → copy OCID. |
+| **OCI_SUBNET_ID** | Pastikan region kanan atas = **Indonesia North (Batam)** → Networking → Virtual Cloud Networks → pilih VCN (atau buat dulu via VCN Wizard "Create VCN with Internet Connectivity" → public subnet) → klik subnet publik → copy **OCID** (`ocid1.subnet.oc1.ap-batam-1....`) |
 | **OCI_IMAGE_ID** (opsional) | Compute → Images → cari **Canonical Ubuntu 24.04** yang mendukung shape `VM.Standard.A1.Flex` (aarch64) → copy OCID. Jika dikosongkan, script mencoba menemukan otomatis lewat OCI CLI |
 | **OCI_SSH_PUBLIC_KEY** | Isi file `~/.ssh/adsterra_vps.pub` (public key yang juga dipakai untuk login SSH) |
 
