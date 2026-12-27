@@ -80,10 +80,10 @@ rsync -az --delete \
   ./ root@<IP_VPS>:/home/adsterra/adsterra/
 ```
 
-**Opsi B — dari GitHub (repo private):** clone ke `/root/adsterra` dulu (deploy key/PAT), lalu script akan menyalinnya ke `/home/adsterra/adsterra`:
+**Opsi B — dari GitHub:** clone ke `/root/adsterra` dulu (repo `velafood/adsterra` sekarang public, jadi tidak perlu PAT), lalu script akan menyalinnya ke `/home/adsterra/adsterra`:
 
 ```bash
-git clone https://github.com/<anda>/<repo>.git /root/adsterra
+git clone https://github.com/velafood/adsterra.git /root/adsterra
 ```
 
 ### 3b. Jalankan bootstrap
@@ -265,12 +265,12 @@ Google Cloud Shell adalah terminal Linux gratis di browser (butuh akun Google + 
      mkdir -p /root/adsterra && tar -xzf /root/adsterra-automation.tar.gz -C /root/adsterra
      cd /root/adsterra && bash deploy/setup-vps.sh
      ```
-- **Opsi 2 — GitHub private repo (lebih rapi untuk update):**
-  1. Dari Cloud Shell: `gh auth login` (pilih GitHub.com → HTTPS → login via browser/device code), lalu buat repo private dan push proyek (jika belum ada di GitHub).
+- **Opsi 2 — GitHub repo (lebih rapi untuk update):**
+  1. Dari Cloud Shell: clone repo public `velafood/adsterra` (tidak perlu login/PAT).
   2. Setelah server jadi, dari Cloud Shell:
      ```bash
      ssh -i ~/.ssh/adsterra_vps -o IdentitiesOnly=yes root@<IP_VPS>
-     git clone https://github.com/<anda>/<repo>.git /root/adsterra   # masukkan PAT bila private
+     git clone https://github.com/velafood/adsterra.git /root/adsterra
      cd /root/adsterra && bash deploy/setup-vps.sh
      ```
   Setelah bootstrap selesai, dari Cloud Shell Anda bisa login sebagai user aplikasi: `ssh -i ~/.ssh/adsterra_vps -o IdentitiesOnly=yes adsterra@<IP_VPS>`, lalu lanjut ke bagian 4–7 (edit `.env`, start service, verifikasi).
