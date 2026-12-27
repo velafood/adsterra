@@ -1,13 +1,13 @@
 name: Oracle Always Free A1 capacity grabber
 
-# Mencoba launch VM.Standard.A1.Flex di home region (Batam) tiap 30 menit sampai dapat slot.
+# Mencoba launch VM.Standard.A1.Flex di home region (Batam) tiap 1 jam sampai dapat slot.
 # Mencoba kandidat shape (1/6 lalu 2/12) di semua Availability Domain x Fault Domain.
 # Memakai OCI REST API langsung via Node (scripts/oracle-grab.mjs) — tanpa install OCI CLI/Python,
 # satu run selesai < 1 menit sehingga hemat kuota GitHub Actions (dibulatkan 1 menit per job).
 # Butuh secrets yang dijelaskan di docs/oracle-always-free.md.
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "0 * * * *"
   workflow_dispatch:
 
 concurrency:

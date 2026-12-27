@@ -1,9 +1,9 @@
 # Oracle Cloud Always Free — Bot Retry `VM.Standard.A1.Flex` (Region Batam)
 
-Oracle tidak punya API publik untuk mengecek "slot kosong"; satu-satunya cara adalah **mencoba launch instance** dan melihat apakah kena `OutOfHostCapacity`. Karena di region **Batam** hanya shape **`VM.Standard.A1.Flex`** yang eligible Always Free, repo ini menyediakan bot retry yang jalan di **GitHub Actions** (gratis, tanpa VPS) tiap 30 menit:
+Oracle tidak punya API publik untuk mengecek "slot kosong"; satu-satunya cara adalah **mencoba launch instance** dan melihat apakah kena `OutOfHostCapacity`. Karena di region **Batam** hanya shape **`VM.Standard.A1.Flex`** yang eligible Always Free, repo ini menyediakan bot retry yang jalan di **GitHub Actions** (gratis, tanpa VPS) tiap 1 jam:
 
 - `scripts/oracle-grab.mjs` — **dipakai workflow GitHub Actions**: memanggil OCI REST API langsung dari Node (built-in `fetch` + tanda tangan RSA-SHA256, tanpa install OCI CLI/Python), mencoba `VM.Standard.A1.Flex` `1 OCPU/6 GB` lalu `2 OCPU/12 GB` di semua Availability Domain × Fault Domain (FD-1/2/3), otomatis berhenti bila instance `adsterra-a1-*` sudah ada, kirim notifikasi Telegram saat berhasil. Fault domain dicari otomatis (fallback tanpa FD bila gagal); bisa dioverride dengan `OCI_FAULT_DOMAINS` atau dimatikan dengan `OCI_TRY_FAULT_DOMAINS=0`. Satu run selesai < 1 menit sehingga hemat kuota Actions.
-- `.github/workflows/oracle-grab.yml` — menjalankan `node scripts/oracle-grab.mjs` tiap 30 menit (`cron: "*/30 * * * *"`) + tombol **Run workflow** manual; tanpa langkah install OCI CLI/Python sehingga job selesai cepat ±10–20 detik (dibulatkan 1 menit per run). Default **1 percobaan launch per run** dan kandidat dirotasi otomatis via `GITHUB_RUN_NUMBER` (6 kombinasi → tiap kombinasi dicoba tiap ±3 jam) karena OCI membatasi laju `LaunchInstance` per tenant (HTTP 429 "Too many requests for the tenant" bila dipanggil beruntun). Jika kena 429, run langsung berhenti (tidak hammering). Frekuensi 30 menit dipilih agar kuota gratis GitHub Actions repo private (2.000 menit/bulan) aman: ±48 run/hari ≈ 1.440 menit/bulan.
+- `.github/workflows/oracle-grab.yml` — menjalankan `node scripts/oracle-grab.mjs` tiap 1 jam (`cron: "0 * * * *"`) + tombol **Run workflow** manual; tanpa langkah install OCI CLI/Python sehingga job selesai cepat ±10–20 detik (dibulatkan 1 menit per run). Default **1 percobaan launch per run** dan kandidat dirotasi otomatis via `GITHUB_RUN_NUMBER` (6 kombinasi → tiap kombinasi dicoba tiap ±6 jam) karena OCI membatasi laju `LaunchInstance` per tenant (HTTP 429 "Too many requests for the tenant" bila dipanggil beruntun). Jika kena 429, run langsung berhenti (tidak hammering). Frekuensi 1 jam dipilih agar kuota gratis GitHub Actions repo private (2.000 menit/bulan) lebih hemat: ±24 run/hari ≈ 720 menit/bulan (dibagi dengan repo private lain di akun). Catatan: bila total pemakaian akun (mis. CI qilat ±1.800 menit/bulan) + 720 melebihi 2.000, workflow berhenti otomatis sampai kuota reset bulan berikutnya; alternatifnya optimalkan CI repo lain atau pakai cron 4 jam (180 menit/bulan).
 - `scripts/oracle-grab.sh` — versi shell untuk dijalankan manual di Cloud Shell/VM yang sudah punya OCI CLI (`oci`); memakai `--no-retry` + timeout pendek agar setiap percobaan cepat (OCI SDK default me-retry error 5xx "Out of host capacity" hingga ±100 detik per panggilan!).
 
 > Batas Always Free 2026: total ARM **2 OCPU / 12 GB RAM**, **200 GB** block storage (termasuk boot volume), hanya di home region (Batam). Bot memakai boot volume 50 GB.
@@ -54,7 +54,7 @@ Opsional (Settings → Secrets and variables → Actions → **Variables**):
 
 1. Tab **Actions** → pilih **Oracle Always Free A1 capacity grabber** → **Run workflow** untuk tes manual.
 2. Lihat log step *Try to launch VM.Standard.A1.Flex*: akan ada baris `Percobaan 1: VM.Standard.A1.Flex 1 OCPU/6 GB di <AD> / FAULT-DOMAIN-1` dst., dan `penuh (Out of host capacity)` untuk tiap kandidat bila belum ada slot (hingga 6 percobaan per run untuk 1 AD × 3 FD × 2 shape).
-3. Setelah itu workflow berjalan otomatis tiap ±30 menit (GitHub bisa menunda jadwal saat sibuk; workflow terjadwal dinonaktifkan otomatis setelah 60 hari tanpa aktivitas repo — cukup buka Actions/commit ringan sesekali agar tetap aktif).
+3. Setelah itu workflow berjalan otomatis tiap ±1 jam (GitHub bisa menunda jadwal saat sibuk; workflow terjadwal dinonaktifkan otomatis setelah 60 hari tanpa aktivitas repo — cukup buka Actions/commit ringan sesekali agar tetap aktif).
 4. Kalau dapat slot:
    - Script mencetak instance OCID dan mengirim pesan **Telegram** `✅ Oracle A1 slot didapat! ...`.
    - Run berikutnya melihat instance `adsterra-a1-*` sudah ada → langsung selesai (tidak membuat instance kedua).
@@ -98,7 +98,7 @@ Image Playwright untuk Chromium Linux **arm64** bisa berbeda ketersediaannya ter
 ## 7. Kuota GitHub Actions
 
 - Repo private (paket Free): **2.000 menit/bulan per akun** (dibagi semua repo private), setiap job dibulatkan minimal 1 menit.
-- Cron 30 menit = 48 run/hari ≈ 1.440 menit/bulan. Jika akun juga memakai Actions untuk repo private lain (mis. CI qilat ±1.800 menit/bulan), kuota bisa cepat habis dan workflow berhenti sampai bulan berikutnya (tanpa biaya).
+- Cron 1 jam = 24 run/hari ≈ 720 menit/bulan. Jika akun juga memakai Actions untuk repo private lain (mis. CI qilat ±1.800 menit/bulan), totalnya tetap bisa melebihi 2.000 sehingga workflow berhenti sampai bulan berikutnya (tanpa biaya); optimalkan CI repo lain atau pakai cron 4 jam (±180 menit/bulan) bila ingin jalan sebulan penuh.
 - Alternatif agar cron 5 menit gratis unlimited: jadikan repo **public** (tanpa secret di kode; GitHub Secrets tetap aman) atau pindahkan workflow grabber ke repo public terpisah. Cek pemakaian: GitHub → Settings → Billing and plans → Actions, atau `GET /users/<user>/settings/billing/usage`.
 
 ## 8. Riset region (Des 2026) — mana yang lebih berpeluang?
