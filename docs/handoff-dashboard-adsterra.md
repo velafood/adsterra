@@ -50,6 +50,20 @@ Ringkasan konteks dan status terbaru untuk agent AI yang bekerja di VPS Contabo.
 - Jangan menampilkan/menulis secret; jangan commit `.env`, `data/`, backup, token, private key. `.env` harus `600`.
 - Jangan ganggu nginx/Docker/PM2/PostgreSQL/Tailscale/Node 20 existing.
 
+### 5.1 Perbedaan Node.js — WAJIB DIPERHATIKAN
+
+- **Node sistem `/usr/bin/node` = v20.20.2**, dipakai layanan existing di VPS (termasuk Qilat/PM2). **Jangan menimpa/mengubah Node global ini.**
+- **Adsterra membutuhkan Node 26** (untuk `node:sqlite` dan engine aplikasi). Node 26 sudah dipasang side-by-side di `/home/adsterra/.local/node26` (v26.15.1); systemd `adsterra-worker` dan `adsterra-dashboard` memanggil path absolut `/home/adsterra/.local/node26/bin/node`.
+- **JANGAN** menjalankan `deploy/setup-vps.sh` default, jangan install Node 26 global lewat NodeSource/apt ke `/usr/bin/node`, dan jangan ubah symlink Node sistem.
+- Jika nanti mengerjakan Qilat/layanan Node 20 di VPS ini: tetap gunakan Node 20 sistem atau nvm/Volta per-user; jangan menimpa Node 26 milik adsterra dan jangan mengubah path Node di systemd `adsterra-*`.
+- Cek cepat sebelum/selesai perubahan:
+  ```bash
+  /usr/bin/node -v                              # harus v20.x (layanan existing)
+  /home/adsterra/.local/node26/bin/node -v      # harus v26.x (Adsterra)
+  grep -h '^ExecStart=' /etc/systemd/system/adsterra-*.service
+  # harus menunjuk /home/adsterra/.local/node26/bin/node
+  ```
+
 ## 6. Yang sudah selesai
 
 - [x] Migrasi kode Adsterra ke VPS (clone repo commit terbaru, symlink `~/projects/adsterra`).
