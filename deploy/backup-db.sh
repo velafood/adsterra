@@ -2,6 +2,9 @@
 # Daily SQLite backup for Adsterra Publisher Automation.
 # Installed as /usr/local/bin/adsterra-backup-db by deploy/setup-vps.sh.
 set -euo pipefail
+# Hindari error "Failed to restore initial working directory" saat dipanggil
+# dari direktori yang tidak bisa diakses user adsterra (mis. cwd /root).
+cd /
 
 APP_DIR="${APP_DIR:-/home/adsterra/adsterra}"
 DB="${APP_DIR}/data/adsterra.db"
