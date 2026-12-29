@@ -12,6 +12,32 @@ Dokumen ini dipakai agent AI untuk memindahkan aplikasi Adsterra dari lingkungan
 - `.env` di-paste sendiri oleh user ke `/home/adsterra/projects/adsterra/.env`.
 - Dashboard sekarang diakses lewat **SSH tunnel** (`127.0.0.1:8787`). Akses publik via domain + Caddy/HTTPS **ditunda** dan dicatat sebagai pekerjaan lanjutan (lihat bagian akhir).
 
+## Peringatan preflight (29 Des 2026): VPS TIDAK fresh
+
+Hasil preflight VPS Contabo target menunjukkan layanan yang **sudah berjalan** dan tidak boleh diganggu:
+
+- Docker (`docker.service`) — ada container di port 3000
+- nginx (`nginx.service`) — port 80/443
+- PM2 (`pm2-root.service`)
+- PostgreSQL 17 (`postgresql@17-main.service`)
+- Tailscale (`tailscaled.service`)
+- Node.js sistem **v20.20.2**, `git`, `sqlite3`
+- Direktori lama sudah ada antara lain `/root/projects`, `/root/VelaFood`, `/root/backups`
+- Tidak ada `/root/adsterra` atau `/home/adsterra/projects/adsterra`; service `adsterra-*` belum aktif; port 8787 belum dipakai.
+
+**JANGAN menjalankan `sudo bash deploy/setup-vps.sh` default di VPS ini.** Script tersebut menjalankan `apt-get upgrade -y` dan memasang Node.js 26 global di `/usr/bin/node`, yang berisiko mengganti Node 20 yang dipakai layanan yang sudah berjalan (PM2/Docker/ lainnya), serta mengubah UFW.
+
+Gunakan **mode side-by-side**:
+
+1. Jangan jalankan `apt-get upgrade`; jangan restart/ubah nginx, Docker, PM2, PostgreSQL, Tailscale.
+2. Install Node.js 26 **khusus user `adsterra`** (mis. lewat nvm di `/home/adsterra/.nvm` atau binary terpisah di `/home/adsterra/.local`), jangan menimpa `/usr/bin/node` (Node 20).
+3. Clone/copy repo ke `/home/adsterra/projects/adsterra` tanpa menyentuh `.env`/`data`/`node_modules` lama; buat symlink `/root/projects/adsterra` → `/home/adsterra/projects/adsterra` (cek dulu `/root/projects/adsterra` belum ada).
+4. Jalankan `npm ci` dan Chromium Playwright memakai Node 26 milik user `adsterra`.
+5. Buat systemd unit `adsterra-worker`/`adsterra-dashboard` dengan `ExecStart` menunjuk **path Node 26 milik adsterra** (bukan `/usr/bin/node`), `User=adsterra`, `WorkingDirectory=/home/adsterra/projects/adsterra`, `EnvironmentFile=.../.env`.
+6. Backup script: copy `deploy/backup-db.sh` ke `/usr/local/bin/adsterra-backup-db`, ganti default `APP_DIR`/`BACKUP_DIR` ke `/home/adsterra/projects/adsterra` dan `/home/adsterra/backups`, lalu pasang `/etc/cron.d/adsterra-backup` (03:30 UTC).
+7. Jangan reset UFW; cek `ufw status` dulu dan hanya pastikan 22/80/443 tidak diblokir (dashboard 8787 tetap localhost).
+8. Uji `doctor`, `notify test`, `site verify --local`, systemd, backup sesuai Langkah 4–6 di bawah.
+
 ## Tujuan dan ruang lingkup
 
 - Menjalankan **worker + dashboard + SQLite + Chromium** Adsterra di VPS Contabo.
@@ -82,6 +108,8 @@ ls -la /home/adsterra/backups /etc/cron.d/adsterra-backup 2>/dev/null || true
 - Pastikan SSH key untuk service user tersedia: `setup-vps.sh` menyalin dari `/root/.ssh/authorized_keys` atau `/home/ubuntu/.ssh/authorized_keys`. Jika login VPS hanya password dan belum ada authorized key, minta user menambahkan SSH key di panel Contabo dulu.
 
 ## Langkah 1 — Clone kode dan bootstrap
+
+> **Untuk VPS Contabo target saat ini (bukan fresh): jangan jalankan blok bootstrap default di bawah.** Ikuti **Mode side-by-side** di bagian peringatan preflight di atas. Blok ini hanya referensi jika VPS benar-benar fresh.
 
 Asumsi menjalankan sebagai root atau user dengan sudo:
 
