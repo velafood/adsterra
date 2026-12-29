@@ -62,7 +62,7 @@ npx tsx src/cli.ts --help
 
 ## Oracle Always Free grabber
 
-- The GitHub Actions cron (`*/5 * * * *`) runs `node scripts/oracle-grab.mjs`: direct OCI REST API + RSA-SHA256 signing from Node, no OCI CLI/Python. Default **1 launch attempt/run**, rotating candidates via run number; stops immediately on HTTP 429. Do not replace it with OCI CLI in the workflow: CLI retries `Out of host capacity` for ~100s/call and blows the job timeout.
+- `node scripts/oracle-grab.mjs` runs on GitHub Actions, triggered **every 5 minutes by cron-job.org** via `workflow_dispatch` (GitHub's `schedule` event is heavily throttled on public repos since Aug 2026). The workflow's own `schedule` is only a low-frequency fallback (`17 */6 * * *`); do not restore `*/5` there or it can double-trigger when GitHub scheduling recovers. The script calls OCI REST directly with RSA-SHA256 signing from Node (no OCI CLI/Python), defaults to **1 launch attempt/run**, rotates candidates via run number, and stops immediately on HTTP 429. Do not replace it with OCI CLI in the workflow: CLI retries `Out of host capacity` for ~100s/call and blows the job timeout.
 - `scripts/oracle-grab.sh` is the manual Cloud Shell/OCI-CLI version and must keep `--no-retry` + short timeouts.
 - Keep both implementations aligned with `tests/oracle-grab-mjs.test.ts` and `tests/oracle-grab.test.ts`. Quick checks:
   ```bash

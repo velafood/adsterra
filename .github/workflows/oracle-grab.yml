@@ -1,14 +1,17 @@
 name: Oracle Always Free A1 capacity grabber
 
-# Mencoba launch VM.Standard.A1.Flex di home region (Batam) tiap 5 menit sampai dapat slot.
+# Mencoba launch VM.Standard.A1.Flex di home region (Batam) sampai dapat slot.
 # Mencoba kandidat shape (1/6 lalu 2/12) di semua Availability Domain x Fault Domain.
 # Memakai OCI REST API langsung via Node (scripts/oracle-grab.mjs) — tanpa install OCI CLI/Python,
 # satu run selesai < 1 menit. Repo ini public, jadi menit Actions untuk standard runner gratis.
+# Pemicu utama: cron-job.org memanggil workflow_dispatch tiap 5 menit (GitHub schedule
+# event di-throttle sejak akhir Agustus 2026). `schedule` di bawah hanya cadangan frekuensi
+# rendah agar tidak double-trigger jika throttle GitHub pulih.
 # Butuh secrets yang dijelaskan di docs/oracle-always-free.md.
 on:
   schedule:
-    # Interval minimum GitHub Actions; jadwal bisa tertunda beberapa menit saat antrean padat.
-    - cron: "*/5 * * * *"
+    # Cadangan saja (4x/hari); pemicu utama adalah cron-job.org -> workflow_dispatch.
+    - cron: "17 */6 * * *"
   workflow_dispatch:
 
 concurrency:
