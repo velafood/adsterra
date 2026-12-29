@@ -49,7 +49,6 @@ Ringkasan konteks dan status terbaru untuk agent AI yang bekerja di VPS Contabo.
 - Situs `active` wajib punya `adsterra.domainId`, `placementId` per slot enabled, snippet valid berisi `<script>`, dan minimal 1 artikel non-draft. Jangan set `active`/domainId/placementId tanpa langkah manusia.
 - Jangan menampilkan/menulis secret; jangan commit `.env`, `data/`, backup, token, private key. `.env` harus `600`.
 - Jangan ganggu nginx/Docker/PM2/PostgreSQL/Tailscale/Node 20 existing.
-- QILAT **tidak** dipasang di VPS ini sekarang. Jika nanti, production QILAT tetap Cloudflare + Supabase; VPS hanya backup/audit/dev/OpenCode; gunakan Node 20 via nvm/Volta terpisah, jangan menimpa Node 26 Adsterra.
 
 ## 6. Yang sudah selesai
 
@@ -75,14 +74,14 @@ Ringkasan konteks dan status terbaru untuk agent AI yang bekerja di VPS Contabo.
    ```
 2. **Tunggu domain Adsterra approved**: setelah user punya domain/placement asli, bantu isi `sites/<domain>/site.config.json`, konten `content/posts/*.md`, minta user menyalin snippet asli ke registry, lalu `site validate`, `site build`, `site activate`, push (GitHub Actions deploy Cloudflare Pages), dan `site verify --site <domain>`.
 3. **Sinkronisasi data live** setelah ada domain/placement: `sync inventory`, `sync stats`, `sync subids`, lalu cek laporan/analytics/dashboard worker. API key sudah live; saat ini 0 domains.
-4. **Opsional publik dashboard via domain + Caddy/HTTPS**: belum dikerjakan; Tailscale Serve sudah dipakai. Jika user minta domain publik, koordinasi dengan nginx existing (port 80/443), jangan merusak site lain, tetap Basic Auth, jangan buka port 8787 publik.
-5. **Backup/restore**: backup harian sudah berjalan; bisa lakukan uji restore periodik (stop service sementara bila perlu) dan monitor disk.
-6. **QILAT nanti (di luar scope sekarang)**: siapkan Node 20 terpisah, PostgreSQL client 17, Python boto3, rclone, cron backup/audit QILAT terpisah; production QILAT tetap Cloudflare + Supabase.
-7. **Oracle**: lanjutkan cron-job.org; jika slot dapat, migrasikan worker/dashboard/backup Adsterra ke Oracle dan pertimbangkan mematikan VPS berbayar jika tidak dipakai layanan lain.
+4. **Akses dashboard**: cukup lewat **Tailscale Serve port 8446**; tidak perlu domain publik/Caddy/Cloudflare Tunnel. Jangan buka port 8787 ke publik.
+5. **Backup/restore**: backup harian sudah berjalan; **uji restore ditunda sampai data live Adsterra sudah masuk** (keputusan user 29 Des 2026). Sebelum itu cukup pastikan backup harian sukses dan monitor disk.
+6. **Data Adsterra live**: belum ada domain/placement approved; user akan melanjutkan dengan agent baru setelah domain/placement tersedia. Saat itu siapkan `sites/<domain>/site.config.json`, minta user menyalin snippet asli, lalu sync/verify.
+7. **Oracle**: lanjutkan cron-job.org; jika slot dapat, pertimbangkan migrasi worker/dashboard/backup Adsterra ke Oracle dan matikan VPS berbayar bila tidak dipakai layanan lain.
 
-## 8. Pertanyaan konfirmasi sebelum aksi lanjutan
+## 8. Keputusan user (29 Des 2026)
 
-- Apakah user ingin dashboard live publik via domain + HTTPS (Caddy/nginx/Cloudflare Tunnel), atau cukup Tailscale Serve? Jika publik, domain/subdomain apa dan dikelola DNS di mana?
-- Apakah user sudah punya domain/placement Adsterra yang approved? Diperlukan `domainId`, `placementId` per slot, dan snippet asli dari dashboard Adsterra.
-- Apakah perlu uji restore backup SQLite sekarang atau nanti saat data live sudah masuk?
-- Apakah QILAT tetap ditunda sampai Adsterra live berjalan stabil?
+- Dashboard cukup diakses via **Tailscale Serve** (`https://ruang-vps.tail3da299.ts.net:8446/`); tidak perlu akses publik via domain.
+- Domain/placement Adsterra **belum ada**; user akan melanjutkan implementasi dengan agent baru setelah tersedia.
+- Uji restore backup **ditunda** sampai data live masuk.
+- Tidak ada pertanyaan konfirmasi lain yang blocking saat ini.
