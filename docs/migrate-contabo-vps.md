@@ -302,5 +302,6 @@ Jika migrasi gagal sebelum service aktif, tidak ada perubahan pada repo/GitHub/C
 
 ## Pekerjaan lanjutan (belum dikerjakan)
 
+- **Akses dashboard via Tailscale Serve**: sudah dikonfigurasi di port `8446` dan dibagikan lewat node sharing; lihat [`docs/tailscale-dashboard-access.md`](tailscale-dashboard-access.md).
 - **Dashboard publik via domain + HTTPS**: nanti siapkan domain/subdomain (mis. `dashboard.domain...`) + DNS A record ke IP VPS, install Caddy, reverse proxy ke `127.0.0.1:8787`, Basic Auth tetap aktif, dan jangan buka port 8787 di UFW. Catat di sini saat nanti dikerjakan.
 - **QILAT di VPS yang sama** (nanti, bukan bagian migrasi ini): production QILAT tetap Cloudflare + Supabase; jika VPS dipakai backup/audit/dev/OpenCode, siapkan Node 20 via nvm/Volta (jangan menimpa Node 26 Adsterra), PostgreSQL client 17, Python 3 + boto3, rclone, dan cron QILAT terpisah.
