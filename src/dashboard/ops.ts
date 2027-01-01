@@ -380,6 +380,7 @@ export interface SiteReadinessRow {
   domain: string;
   dirName: string;
   status: string;
+  demo: boolean;
   domainId: number | null;
   deployUrl: string | null;
   knownInAccount: boolean;
@@ -456,11 +457,15 @@ export function buildReadinessRows(
   db: DatabaseSync,
   sitesDir: string | undefined,
   registryDir: string,
+  opts: { hideDemo?: boolean } = {},
 ): SiteReadinessRow[] {
   if (!sitesDir) return [];
   const summary = validateAllSites(sitesDir, { registryDir, checkContent: true });
   const domainsInAccount = listDomains(db);
-  return summary.sites
+  const entries = opts.hideDemo
+    ? summary.sites.filter((entry) => entry.config?.demo !== true)
+    : summary.sites;
+  return entries
     .map((entry): SiteReadinessRow => {
       const config = entry.config;
       const domain = config?.domain ?? entry.dirName;
@@ -533,6 +538,7 @@ export function buildReadinessRows(
         domain,
         dirName: entry.dirName,
         status: config?.status ?? "invalid",
+        demo: config?.demo === true,
         domainId,
         deployUrl,
         knownInAccount,

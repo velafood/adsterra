@@ -101,7 +101,9 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 | `/api/portfolio?...` | JSON laporan portofolio (parameter sama dengan `/`, plus `domain=` dan `placement=`) |
 | `/export.csv?dataset=sites|placements|countries|subids|daily&...` | Download CSV; mendukung filter `domain=` dan `placement=` |
 
-Keamanan: read-only (hanya GET/HEAD), bind default `127.0.0.1`, security headers + CSP tanpa JS, opsional **Basic Auth** via `DASHBOARD_USER`/`DASHBOARD_PASSWORD` (flag `--no-auth` untuk menonaktifkan), plus **rate limit percobaan login gagal** (default 10 kegagalan / 5 menit → lockout 5 menit, HTTP 429 + `Retry-After`). Untuk akses publik gunakan reverse proxy (Nginx/Caddy) + HTTPS.
+Keamanan: read-only (hanya GET/HEAD), bind default `127.0.0.1`, security headers + CSP tanpa JS, opsional **Basic Auth** via `DASHBOARD_USER`/`DASHBOARD_PASSWORD` (flag `--no-auth` untuk menonaktifkan), plus **rate limit percobaan login gagal** (default 10 kegagalan / 5 menit → lockout 5 menit, HTTP 429 + `Retry-After`). Untuk akses publik gunakan reverse proxy (Nginx/Caddy) + HTTPS; untuk akses internal 3 user direkomendasikan Tailscale Serve.
+
+**LIVE vs DEMO:** topbar menampilkan badge `LIVE` atau `DEMO/FIXTURE` sesuai transport runtime; mode fixture menampilkan banner peringatan. Situs dengan `demo: true` di `site.config.json` (`sites/example-*`) disembunyikan dari `/sites` dan `/readiness` saat dashboard live, sehingga data contoh tidak tercampur dengan akun Adsterra asli; mode fixture/static Pages tetap menampilkannya dengan badge `DEMO`.
 
 ### Rekomendasi optimasi (rule-based, `src/analytics/recommendations.ts`)
 | Rule | Pemicu (default) | Prioritas |
@@ -252,7 +254,7 @@ scripts/                 gen-fixtures.mjs, demo.ts, demo-phase1.ts, demo-phase2.
 .github/workflows/       deploy-sites.yml (validate → build → deploy Cloudflare Pages)
 tests/                   217 unit test (vitest), termasuk test Playwright nyata (skip otomatis bila Chromium tidak ada)
 deploy/                  setup-vps.sh, adsterra-worker.service, adsterra-dashboard.service,
-                         backup-db.sh, Caddyfile.example
+                         backup-db.sh, verify-backup.sh, Caddyfile.example
 docs/
   adsterra-publishers-api.yml   spesifikasi OpenAPI resmi (v3.0.0)
   architecture.md               desain sistem, skema DB, worker, roadmap

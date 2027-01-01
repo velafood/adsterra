@@ -117,6 +117,7 @@ function buildSiteListRows(
   report: ReturnType<typeof buildPortfolioReport>,
   sitesDir: string | undefined,
   registryDir: string,
+  hideDemo = false,
 ): SiteListRow[] {
   const rows = new Map<string, SiteListRow>();
   const addRow = (row: SiteListRow): void => {
@@ -147,6 +148,7 @@ function buildSiteListRows(
   }
   if (sitesDir) {
     for (const entry of loadAllSites(sitesDir, { registryDir, checkContent: false })) {
+      if (hideDemo && entry.config?.demo === true) continue;
       const domain = entry.config?.domain ?? entry.dirName;
       addRow({
         domain,
@@ -428,6 +430,7 @@ export function createDashboardHandler(
           renderOverviewPage(report, {
             ...(displayDays !== undefined ? { days: displayDays } : {}),
             generatedAt: current.toISOString(),
+            runtime,
             revenueTarget: buildRevenueTargetStatus(db, current),
             ...(runtime?.usdIdrRate !== undefined && runtime.usdIdrRate !== null
               ? { usdIdrRate: runtime.usdIdrRate }
@@ -439,12 +442,19 @@ export function createDashboardHandler(
 
       if (pathname === "/sites") {
         const report = buildReport();
-        const rows = buildSiteListRows(db, report, sitesDir, registryDir);
+        const rows = buildSiteListRows(
+          db,
+          report,
+          sitesDir,
+          registryDir,
+          runtime?.transport === "live",
+        );
         sendHtml(
           200,
           renderSitesPage(report, rows, {
             ...(displayDays !== undefined ? { days: displayDays } : {}),
             generatedAt: current.toISOString(),
+            runtime,
           }),
         );
         return;
@@ -491,6 +501,7 @@ export function createDashboardHandler(
             ...(status !== undefined ? { siteStatus: status } : {}),
             ...(displayDays !== undefined ? { days: displayDays } : {}),
             generatedAt: current.toISOString(),
+            runtime,
           }),
         );
         return;
@@ -527,6 +538,7 @@ export function createDashboardHandler(
             report,
             ...(displayDays !== undefined ? { days: displayDays } : {}),
             generatedAt: current.toISOString(),
+            runtime,
           }),
         );
         return;
@@ -534,19 +546,22 @@ export function createDashboardHandler(
 
       if (pathname === "/deployments") {
         const rows = listDeployments(db, { limit: 100 });
-        sendHtml(200, renderDeploymentsPage(rows, { generatedAt: current.toISOString() }));
+        sendHtml(
+          200,
+          renderDeploymentsPage(rows, { generatedAt: current.toISOString(), runtime }),
+        );
         return;
       }
 
       if (pathname === "/alerts") {
         const rows = listAlertsSent(db, 200);
-        sendHtml(200, renderAlertsPage(rows, { generatedAt: current.toISOString() }));
+        sendHtml(200, renderAlertsPage(rows, { generatedAt: current.toISOString(), runtime }));
         return;
       }
 
       if (pathname === "/changes") {
         const rows = listInventoryChanges(db, 200);
-        sendHtml(200, renderChangesPage(rows, { generatedAt: current.toISOString() }));
+        sendHtml(200, renderChangesPage(rows, { generatedAt: current.toISOString(), runtime }));
         return;
       }
 
@@ -565,6 +580,7 @@ export function createDashboardHandler(
           renderApiLogPage(rows, {
             errorsOnly,
             generatedAt: current.toISOString(),
+            runtime,
           }),
         );
         return;
@@ -572,15 +588,20 @@ export function createDashboardHandler(
 
       if (pathname === "/status") {
         const snapshot = buildStatusSnapshot(db, current, runtime);
-        sendHtml(200, renderStatusPage(snapshot, { generatedAt: current.toISOString() }));
+        sendHtml(
+          200,
+          renderStatusPage(snapshot, { generatedAt: current.toISOString(), runtime }),
+        );
         return;
       }
 
       if (pathname === "/readiness") {
-        const rows = buildReadinessRows(db, sitesDir, registryDir);
+        const rows = buildReadinessRows(db, sitesDir, registryDir, {
+          hideDemo: runtime?.transport === "live",
+        });
         sendHtml(
           200,
-          renderReadinessPage(rows, { generatedAt: current.toISOString() }),
+          renderReadinessPage(rows, { generatedAt: current.toISOString(), runtime }),
         );
         return;
       }

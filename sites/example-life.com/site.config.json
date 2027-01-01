@@ -1,5 +1,6 @@
 {
   "domain": "example-life.com",
+  "demo": true,
   "status": "pending_approval",
   "title": "Example Life",
   "description": "Ide hidup sehat, produktif, dan hemat untuk pembaca sehari-hari.",

@@ -14,6 +14,7 @@ import type { Recommendation, RecommendationPriority } from "../analytics/recomm
 import { pctChange } from "../report/daily.js";
 import { escapeHtml as esc } from "../site/html.js";
 import type {
+  DashboardRuntimeInfo,
   OperationsStatusSnapshot,
   RevenueTargetStatus,
   SiteReadinessRow,
@@ -88,6 +89,9 @@ tr:last-child td { border-bottom:none; }
 .small { font-size:.84rem; }
 .progress { height:10px; background:var(--chip); border-radius:999px; overflow:hidden; margin:.45rem 0 .25rem; }
 .progress > span { display:block; height:100%; background:var(--accent); }
+.mode-badge { font-size:.7rem; font-weight:700; letter-spacing:.04em; padding:.15rem .5rem; border-radius:999px; border:1px solid var(--border); }
+.mode-live { color:var(--good); border-color:var(--good); }
+.mode-demo { color:var(--warn); border-color:var(--warn); }
 `;
 
 export type DashboardNav =
@@ -104,9 +108,21 @@ export function dashboardLayout(opts: {
   active: DashboardNav;
   body: string;
   generatedAt?: string;
+  runtime?: DashboardRuntimeInfo | null;
 }): string {
   const navItem = (key: DashboardNav, href: string, label: string): string =>
     `<a class="${opts.active === key ? "active" : ""}" href="${href}">${label}</a>`;
+  const transport = opts.runtime?.transport;
+  const modeBadge =
+    transport === "live"
+      ? `<span class="mode-badge mode-live" title="Data dari akun Adsterra live">LIVE</span>`
+      : transport === "fixture"
+        ? `<span class="mode-badge mode-demo" title="Data fixture/demo, bukan akun live">DEMO/FIXTURE</span>`
+        : "";
+  const demoNotice =
+    transport === "fixture"
+      ? `<p class="notice">Mode DEMO/FIXTURE — halaman ini memakai data fixture/demo, bukan data akun Adsterra live.</p>`
+      : "";
   return `<!doctype html>
 <html lang="id">
 <head>
@@ -118,6 +134,7 @@ export function dashboardLayout(opts: {
 <body>
   <header class="topbar">
     <a class="brand" href="/">📊 Adsterra Publisher</a>
+    ${modeBadge}
     <nav>
       ${navItem("overview", "/", "Overview")}
       ${navItem("sites", "/sites", "Sites")}
@@ -129,6 +146,7 @@ export function dashboardLayout(opts: {
     </nav>
   </header>
   <main>
+${demoNotice}
 ${opts.body}
     <p class="footer">Data UTC · ${esc(opts.generatedAt ?? new Date().toISOString())}</p>
   </main>
@@ -454,6 +472,7 @@ export function renderOverviewPage(
     generatedAt?: string;
     revenueTarget?: RevenueTargetStatus;
     usdIdrRate?: number | null;
+    runtime?: DashboardRuntimeInfo | null;
   } = {},
 ): string {
   const targetBlock =
@@ -503,6 +522,7 @@ export function renderOverviewPage(
     active: "overview",
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+    ...(opts.runtime !== undefined ? { runtime: opts.runtime } : {}),
   });
 }
 
@@ -522,7 +542,7 @@ export interface SiteListRow {
 export function renderSitesPage(
   report: PortfolioReport,
   rows: SiteListRow[],
-  opts: { days?: number; generatedAt?: string } = {},
+  opts: { days?: number; generatedAt?: string; runtime?: DashboardRuntimeInfo | null } = {},
 ): string {
   const tableRows = rows
     .map((row) => {
@@ -570,6 +590,7 @@ export function renderSitesPage(
     active: "sites",
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+    ...(opts.runtime !== undefined ? { runtime: opts.runtime } : {}),
   });
 }
 
@@ -580,6 +601,7 @@ export function renderSiteDetailPage(opts: {
   siteStatus?: string;
   days?: number;
   generatedAt?: string;
+  runtime?: DashboardRuntimeInfo | null;
 }): string {
   const { report, deployment } = opts;
   const deploymentBlock = deployment
@@ -630,12 +652,13 @@ export function renderSiteDetailPage(opts: {
     active: "sites",
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+    ...(opts.runtime !== undefined ? { runtime: opts.runtime } : {}),
   });
 }
 
 export function renderDeploymentsPage(
   rows: DeploymentRecord[],
-  opts: { generatedAt?: string } = {},
+  opts: { generatedAt?: string; runtime?: DashboardRuntimeInfo | null } = {},
 ): string {
   const tableRows = rows
     .map(
@@ -669,6 +692,7 @@ export function renderDeploymentsPage(
     active: "deployments",
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+    ...(opts.runtime !== undefined ? { runtime: opts.runtime } : {}),
   });
 }
 
@@ -679,7 +703,7 @@ function timestampShort(value: string | null | undefined): string {
 
 export function renderStatusPage(
   snapshot: OperationsStatusSnapshot,
-  opts: { generatedAt?: string } = {},
+  opts: { generatedAt?: string; runtime?: DashboardRuntimeInfo | null } = {},
 ): string {
   const syncJob = snapshot.jobs.find((job) => job.jobName === "sync-stats");
   const token = snapshot.tokenExpiry;
@@ -865,12 +889,13 @@ export function renderStatusPage(
     active: "status",
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+    runtime: opts.runtime ?? snapshot.runtime,
   });
 }
 
 export function renderAlertsPage(
   alerts: AlertSentRecord[],
-  opts: { generatedAt?: string } = {},
+  opts: { generatedAt?: string; runtime?: DashboardRuntimeInfo | null } = {},
 ): string {
   const rows = alerts
     .map(
@@ -901,12 +926,13 @@ export function renderAlertsPage(
     active: "alerts",
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+    ...(opts.runtime !== undefined ? { runtime: opts.runtime } : {}),
   });
 }
 
 export function renderChangesPage(
   changes: InventoryChangeRow[],
-  opts: { generatedAt?: string } = {},
+  opts: { generatedAt?: string; runtime?: DashboardRuntimeInfo | null } = {},
 ): string {
   const rows = changes
     .map(
@@ -938,12 +964,17 @@ export function renderChangesPage(
     active: "changes",
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+    ...(opts.runtime !== undefined ? { runtime: opts.runtime } : {}),
   });
 }
 
 export function renderApiLogPage(
   logs: ApiCallLogRow[],
-  opts: { errorsOnly?: boolean; generatedAt?: string } = {},
+  opts: {
+    errorsOnly?: boolean;
+    generatedAt?: string;
+    runtime?: DashboardRuntimeInfo | null;
+  } = {},
 ): string {
   const rows = logs
     .map(
@@ -986,12 +1017,13 @@ export function renderApiLogPage(
     active: "status",
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+    ...(opts.runtime !== undefined ? { runtime: opts.runtime } : {}),
   });
 }
 
 export function renderReadinessPage(
   rows: SiteReadinessRow[],
-  opts: { generatedAt?: string } = {},
+  opts: { generatedAt?: string; runtime?: DashboardRuntimeInfo | null } = {},
 ): string {
   const counts = {
     total: rows.length,
@@ -1024,6 +1056,7 @@ export function renderReadinessPage(
         <div class="rec-head">
           <strong><a href="/sites/${encodeURIComponent(row.domain)}">${esc(row.domain)}</a></strong>
           ${statusBadge(row.status, "invalid")}
+          ${row.demo ? `<span class="badge badge-warning">DEMO</span>` : ""}
           ${row.knownInAccount ? `<span class="badge badge-active">terlihat di akun Adsterra</span>` : ""}
           <span class="empty small">folder ${esc(row.dirName)} · domainId ${row.domainId ?? "—"}</span>
         </div>
@@ -1058,6 +1091,7 @@ export function renderReadinessPage(
     active: "readiness",
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+    ...(opts.runtime !== undefined ? { runtime: opts.runtime } : {}),
   });
 }
 
@@ -1068,6 +1102,7 @@ export function renderPlacementDetailPage(opts: {
   report: PortfolioReport;
   days?: number;
   generatedAt?: string;
+  runtime?: DashboardRuntimeInfo | null;
 }): string {
   const { report } = opts;
   const base = `/placements/${encodeURIComponent(String(opts.placementId))}`;
@@ -1112,13 +1147,19 @@ export function renderPlacementDetailPage(opts: {
     active: "sites",
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+    ...(opts.runtime !== undefined ? { runtime: opts.runtime } : {}),
   });
 }
 
-export function renderMessagePage(title: string, message: string): string {
+export function renderMessagePage(
+  title: string,
+  message: string,
+  runtime?: DashboardRuntimeInfo | null,
+): string {
   return dashboardLayout({
     title,
     active: "overview",
     body: `<h1>${esc(title)}</h1><p class="notice">${esc(message)}</p><p><a href="/">← Kembali ke overview</a></p>`,
+    ...(runtime !== undefined ? { runtime } : {}),
   });
 }

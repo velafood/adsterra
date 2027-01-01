@@ -1,5 +1,6 @@
 {
   "domain": "example-tech.com",
+  "demo": true,
   "status": "active",
   "title": "Example Tech",
   "description": "Catatan praktis tentang otomasi, AI agent, dan monetisasi konten yang etis.",

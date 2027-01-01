@@ -29,6 +29,8 @@ export interface SiteConfig {
   language?: string;
   category?: string;
   deployUrl?: string;
+  /** Marks fixture/demo sites so live dashboards can exclude them. */
+  demo?: boolean;
   adsterra: {
     domainId: number | null;
     placements: Record<string, PlacementConfig>;
@@ -82,6 +84,7 @@ const rawSiteConfigSchema = z.looseObject({
   description: z.string().optional(),
   language: z.string().min(2).optional(),
   category: z.string().optional(),
+  demo: z.boolean().optional(),
   deployUrl: z
     .string()
     .refine((value) => {

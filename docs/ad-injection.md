@@ -73,6 +73,7 @@ dist-sites/                         # output build (gitignored)
 ```
 
 - `status`: `pending_approval` | `active` | `paused`.
+- `demo` (opsional, boolean): menandai situs contoh/fixture. Tidak memengaruhi build/deploy, tetapi dashboard dengan transport `live` menyembunyikan folder `demo: true` dari `/sites` dan `/readiness` agar data demo tidak tercampur dengan akun Adsterra asli. `sites/example-tech.com` dan `sites/example-life.com` memakai flag ini.
 - `deployUrl` (opsional): URL publik situs; dipakai untuk canonical/sitemap dan verifikasi remote oleh worker.
 - `adsterra.domainId`: ID domain dari dashboard Adsterra (wajib saat `active`).
 - Slot yang diizinkan (whitelist): `header-banner`, `in-article`, `sidebar`, `popunder`, `social-bar`.

@@ -364,6 +364,8 @@ describe("dashboard HTTP server", () => {
     expect(html).toContain("example-tech.com");
     expect(html).toContain("Target Bulanan");
     expect(html).toContain("Proyeksi akhir bulan (run-rate)");
+    expect(html).toContain("mode-live");
+    expect(html).not.toContain("Mode DEMO/FIXTURE");
 
     const sevenDays = await fetch(`${server.url}/?days=7`);
     expect(sevenDays.status).toBe(200);
@@ -551,16 +553,41 @@ describe("dashboard HTTP server", () => {
     ]);
   });
 
-  it("serves readiness checklist, placement drill-down, and range forms", async () => {
-    const readiness = await fetch(`${server.url}/readiness`);
-    expect(readiness.status).toBe(200);
-    const readinessHtml = await readiness.text();
-    expect(readinessHtml).toContain("Kesiapan Situs");
-    expect(readinessHtml).toContain("example-tech.com");
-    expect(readinessHtml).toContain("example-life.com");
-    expect(readinessHtml).toContain("Langkah berikutnya");
-    expect(readinessHtml).toContain("Daftarkan domain di dashboard Adsterra");
+  it("hides demo sites from live views and labels fixture mode clearly", async () => {
+    const liveReadiness = await fetch(`${server.url}/readiness`);
+    expect(liveReadiness.status).toBe(200);
+    const liveReadinessHtml = await liveReadiness.text();
+    expect(liveReadinessHtml).toContain("Kesiapan Situs");
+    expect(liveReadinessHtml).toContain("Belum ada folder situs");
+    expect(liveReadinessHtml).not.toContain("example-tech.com");
+    expect(liveReadinessHtml).not.toContain("example-life.com");
+    expect(liveReadinessHtml).toContain("mode-live");
+    expect(liveReadinessHtml).not.toContain("Mode DEMO/FIXTURE");
 
+    const fixtureServer = await startDashboardServer({
+      db,
+      sitesDir: "sites",
+      registryDir: SAMPLE_REGISTRY_DIR,
+      port: 0,
+      now: () => NOW,
+      runtime: { transport: "fixture" },
+    });
+    try {
+      const fixtureOverview = await (await fetch(`${fixtureServer.url}/`)).text();
+      expect(fixtureOverview).toContain("DEMO/FIXTURE");
+      expect(fixtureOverview).toContain("Mode DEMO/FIXTURE");
+      const fixtureReadiness = await (await fetch(`${fixtureServer.url}/readiness`)).text();
+      expect(fixtureReadiness).toContain("example-tech.com");
+      expect(fixtureReadiness).toContain("example-life.com");
+      expect(fixtureReadiness).toContain("DEMO");
+      expect(fixtureReadiness).toContain("Langkah berikutnya");
+      expect(fixtureReadiness).toContain("Daftarkan domain di dashboard Adsterra");
+    } finally {
+      await fixtureServer.close();
+    }
+  });
+
+  it("serves placement drill-down and range forms", async () => {
     const placement = await fetch(
       `${server.url}/placements/34895644?start=2026-12-20&end=2026-12-26`,
     );
@@ -767,6 +794,40 @@ describe("dashboard HTTP server", () => {
 });
 
 describe("dashboard HTTP server — empty database", () => {
+  it("hides demo folder sites from live /sites but shows them in fixture mode", async () => {
+    const db = openDatabase(":memory:");
+    const liveServer = await startDashboardServer({
+      db,
+      sitesDir: "sites",
+      registryDir: SAMPLE_REGISTRY_DIR,
+      port: 0,
+      now: () => NOW,
+      runtime: { transport: "live" },
+    });
+    const fixtureServer = await startDashboardServer({
+      db,
+      sitesDir: "sites",
+      registryDir: SAMPLE_REGISTRY_DIR,
+      port: 0,
+      now: () => NOW,
+      runtime: { transport: "fixture" },
+    });
+    try {
+      const liveSites = await (await fetch(`${liveServer.url}/sites`)).text();
+      expect(liveSites).toContain("Belum ada situs");
+      expect(liveSites).not.toContain("example-tech.com");
+      expect(liveSites).not.toContain("example-life.com");
+
+      const fixtureSites = await (await fetch(`${fixtureServer.url}/sites`)).text();
+      expect(fixtureSites).toContain("example-tech.com");
+      expect(fixtureSites).toContain("example-life.com");
+    } finally {
+      await liveServer.close();
+      await fixtureServer.close();
+      db.close();
+    }
+  });
+
   it("renders friendly empty states", async () => {
     const db = openDatabase(":memory:");
     const server = await startDashboardServer({ db, port: 0, now: () => NOW });

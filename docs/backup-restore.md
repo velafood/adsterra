@@ -5,11 +5,22 @@ Dokumen ini melengkapi bagian backup di [`docs/deploy-vps.md`](deploy-vps.md). *
 ## Lokasi & jadwal
 
 - Script: `/usr/local/bin/adsterra-backup-db` (sumber repo: `deploy/backup-db.sh`)
+- Verifikasi non-destruktif: `deploy/verify-backup.sh` (default memeriksa backup terbaru di `/home/adsterra/backups`)
 - Database live: `/home/adsterra/projects/adsterra/data/adsterra.db` (WAL aktif)
 - Backup: `/home/adsterra/backups/adsterra-YYYYMMDDTHHMMSSZ.db.gz`
 - Retensi: 14 hari (file lebih lama dihapus otomatis)
 - Cron: `/etc/cron.d/adsterra-backup`, tiap **03:30 UTC** (10:30 WIB)
 - Manual: `sudo -u adsterra /usr/local/bin/adsterra-backup-db`
+
+## Verifikasi otomatis singkat
+
+```bash
+sudo -u adsterra /home/adsterra/projects/adsterra/deploy/verify-backup.sh
+# atau pilih file tertentu:
+sudo -u adsterra /home/adsterra/projects/adsterra/deploy/verify-backup.sh /home/adsterra/backups/adsterra-<STAMP>.db.gz
+```
+
+Script mengecek `gzip -t`, mengekstrak ke direktori temp (tidak menyentuh DB live), menjalankan `PRAGMA integrity_check`, lalu menampilkan jumlah baris tabel inti. Temp direktori selalu dihapus setelah selesai.
 
 Script memakai `sqlite3 .backup` sehingga aman dijalankan saat worker menulis database (WAL), lalu `gzip -9`.
 
@@ -118,7 +129,13 @@ Uji restore **tidak perlu menghentikan service** dan tidak menyentuh database li
    ```
 8. Cek dashboard `/status` (health, jumlah baris, job terakhir) dan pastikan worker `sync-stats` berjalan normal.
 
-## Status keputusan
+## Status keputusan & hasil uji restore
 
 - Backup harian sudah aktif dan pernah diuji manual (29 Des 2026).
-- **Uji restore penuh ditunda sampai data live Adsterra sudah masuk** (keputusan user 29 Des 2026). Sampai saat itu, checklist non-destruktif di atas cukup dijalankan berkala; jangan menimpa database live tanpa alasan.
+- **Uji restore penuh ditunda** — jangan menimpa database live tanpa alasan; lakukan hanya di jendela maintenance bila benar-benar diperlukan.
+- **2 Jan 2027 — verifikasi non-destruktif dijalankan setelah data live masuk:**
+  - Backup manual: `/home/adsterra/backups/adsterra-20270101T234833Z.db.gz` (16 KB).
+  - `gzip -t` OK; `PRAGMA integrity_check` = `ok`.
+  - Jumlah baris hasil restore: `domains=1`, `placements=4`, `smartlinks=0`, `stats_daily=2`, `deployments=2`, `alerts_sent=0`, `job_runs=7`, `kv_store=1`.
+  - Smoke test dashboard terhadap DB hasil restore di port terpisah (`8799`): `/api/health` → `ok: true`, `domains=1`, `statsRows=2`; `/api/portfolio?days=7` menampilkan `mebeltech.com`.
+  - Script `deploy/verify-backup.sh` ditambahkan untuk mengulang verifikasi ini kapan saja tanpa menyentuh DB live.

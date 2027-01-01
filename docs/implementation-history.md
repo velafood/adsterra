@@ -54,3 +54,37 @@ Catatan kronologis perubahan besar agar konteks dan keputusan mudah dilacak. Det
 ### Status saat ini
 - Akun Adsterra live terhubung (`ADSTERRA_API_KEY` terkonfigurasi) tetapi **0 domain approved**; dashboard live menampilkan health warning `no_domains` dan data revenue kosong.
 - Backlog berikutnya: #4 site factory/publishing lanjutan (RSS/OG/JSON-LD, status build di readiness, `site new`), lalu #6 skala besar (multi-akun/Postgres) bila diperlukan.
+
+## 2027-01-01 — Domain live pertama `mebeltech.com` masuk
+
+- User menambahkan `mebeltech.com` di Adsterra (approved) dan placement:
+  - `NativeBanner_1` (33241716), `468x60_1` (33241717), `160x600_1` (33241743), `300x250_1` (33242602).
+- `doctor` live → `1 domain visible`; `sync inventory`, `sync stats`, dan `sync subids` dijalankan ke DB live.
+- Statistik awal (1 Jan 2027 UTC): placement `300x250_1` 27 impressions, 1 click, CTR 3,70%, revenue $0.00, country ID.
+- Dashboard live `/` menampilkan `mebeltech.com`; health dashboard berubah dari `warning no_domains` menjadi `ok`.
+
+## 2027-01-02 — Verifikasi backup live + kejelasan LIVE/DEMO
+
+### Keputusan
+- Tetap memakai **VPS + SQLite** untuk Adsterra (tidak migrasi ke Supabase/Postgres saat ini); storage Adsterra ±1,1 GB dari 96 GB disk VPS, aman berdampingan dengan QILAT.
+- Akses internal 3 user tetap lewat **Tailscale Serve + ACL port 8446 + Basic Auth**; tidak membuka dashboard ke publik.
+
+### Implementasi
+- **Verifikasi backup non-destruktif**:
+  - Script baru `deploy/verify-backup.sh`: validasi `gzip -t`, extract ke direktori temp, `PRAGMA integrity_check`, tampilkan counts tabel inti; tidak menyentuh DB live.
+  - Backup manual live dibuat dan diverifikasi: `/home/adsterra/backups/adsterra-20270101T234833Z.db.gz` (16 KB), integrity `ok`, counts `domains=1 placements=4 stats_daily=2 deployments=2 job_runs=7`.
+  - Smoke test dashboard terhadap DB hasil restore (port 8799): `/api/health` OK, `/api/portfolio?days=7` menampilkan `mebeltech.com`.
+- **Kejelasan LIVE vs DEMO di dashboard**:
+  - Topbar menampilkan badge **LIVE** (hijau) untuk transport live atau **DEMO/FIXTURE** (kuning) untuk fixture; mode fixture juga menampilkan banner peringatan di atas konten.
+  - Field opsional `demo: true` ditambahkan ke schema `site.config.json`; `sites/example-tech.com` dan `sites/example-life.com` ditandai `demo: true`.
+  - Saat runtime live, `/sites` dan `/readiness` menyembunyikan folder situs `demo: true` sehingga data contoh tidak tercampur dengan akun asli; mode fixture/demo tetap menampilkannya (dengan badge DEMO) untuk test/static Pages.
+- Dokumentasi diperbarui: `docs/backup-restore.md`, `docs/ad-injection.md`, `docs/architecture.md`, `README.md`, dan `docs/implementation-history.md`.
+- Verifikasi: `npm run typecheck`, **225 test**, `npm run build`, export statis demo, restart `adsterra-dashboard`, cek live VPS.
+
+### Rencana / backlog (dicatat 2 Jan 2027)
+1. [x] **Verifikasi backup & uji restore non-destruktif** — selesai (script `deploy/verify-backup.sh` + smoke test restored DB). Restore penuh tetap hanya saat maintenance.
+2. [x] **Badge LIVE/DEMO + sembunyikan demo sites dari live view** — selesai.
+3. [ ] **Site factory & publishing lanjutan**: RSS/Atom feed, OpenGraph/Twitter Card, JSON-LD Article, halaman privacy opsional, status build `dist-sites/<domain>/manifest.json` di `/readiness`, CLI `site new <domain>`.
+4. [ ] **Backup offsite murah**: salin backup `.db.gz` harian ke Cloudflare R2 (free tier) atau storage eksternal lain; tetap simpan backup lokal.
+5. [ ] **Per-user auth (opsional)**: hanya jika butuh audit/revoke terpisah per orang; opsi Basic Auth multi-user sederhana atau Supabase Auth free tier.
+6. [ ] **Skala besar (tunda)**: Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive — belum perlu untuk 1–10 domain internal di VPS.
