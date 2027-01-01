@@ -80,7 +80,7 @@ Opsional (Settings → Secrets and variables → Actions → **Variables**):
    sudo bash deploy/setup-vps.sh
    ```
    `setup-vps.sh` sudah mendukung Oracle: ia menyalin SSH key dari `/home/ubuntu/.ssh/authorized_keys` ke user `adsterra`, memasang Node 26, swap 2 GB, UFW (22/80/443), systemd unit, cron backup, dan mencoba memasang Chromium Playwright.
-4. Lanjutkan seperti panduan VPS: edit `/home/adsterra/adsterra/.env` (set `ADSTERRA_TRANSPORT=fixture` dulu, `VERIFY_CONCURRENCY=4` untuk 1 OCPU/6 GB atau `8` untuk 2/12), `sudo systemctl enable --now adsterra-worker adsterra-dashboard`, akses dashboard lewat SSH tunnel + Web Preview Cloud Shell.
+4. Lanjutkan seperti panduan VPS: edit `/home/adsterra/projects/adsterra/.env` (set `ADSTERRA_TRANSPORT=fixture` dulu, `VERIFY_CONCURRENCY=4` untuk 1 OCPU/6 GB atau `8` untuk 2/12), `sudo systemctl enable --now adsterra-worker adsterra-dashboard`, akses dashboard lewat SSH tunnel + Web Preview Cloud Shell.
 
 ### Chromium di ARM64 (A1)
 

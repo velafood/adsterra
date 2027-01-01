@@ -59,6 +59,11 @@ export interface RevenueTargetStatus {
   monthToDateRevenue: number;
   progressPct: number | null;
   remainingUsd: number | null;
+  daysInMonth: number;
+  daysElapsed: number;
+  projectedMonthEndRevenue: number;
+  projectedVsTargetUsd: number | null;
+  onTrack: boolean | null;
 }
 
 /** Non-secret runtime configuration exposed read-only by the dashboard. */
@@ -72,6 +77,7 @@ export interface DashboardRuntimeInfo {
   verifyConcurrency?: number;
   statsSyncIntervalMinutes?: number;
   workerRetryDelayMs?: number;
+  usdIdrRate?: number | null;
 }
 
 export type HealthSeverity = "ok" | "warning" | "critical";
@@ -125,6 +131,7 @@ export function runtimeInfoFromConfig(config: AppConfig): DashboardRuntimeInfo {
     verifyConcurrency: config.verifyConcurrency,
     statsSyncIntervalMinutes: config.statsSyncIntervalMinutes,
     workerRetryDelayMs: config.workerRetryDelayMs,
+    usdIdrRate: config.usdIdrRate ?? null,
   };
 }
 
@@ -155,6 +162,36 @@ function parseRevenueTarget(raw: string | undefined): number | null {
   if (!raw) return null;
   const value = Number(raw);
   return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** Monthly target progress + simple run-rate month-end projection. */
+export function buildRevenueTargetStatus(
+  db: DatabaseSync,
+  now: Date = new Date(),
+): RevenueTargetStatus {
+  const today = todayUtc(now);
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const target = parseRevenueTarget(getKv(db, MONTHLY_REVENUE_TARGET_KV_KEY));
+  const monthToDateRevenue = getRangeTotals(db, monthStart, today).revenue;
+  const [yearRaw, monthRaw] = today.split("-");
+  const year = Number(yearRaw);
+  const month = Number(monthRaw);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const daysElapsed = Number(today.slice(8, 10));
+  const projectedMonthEndRevenue =
+    daysElapsed > 0 ? (monthToDateRevenue / daysElapsed) * daysInMonth : 0;
+  return {
+    configuredTargetUsd: target,
+    monthStart,
+    monthToDateRevenue,
+    progressPct: target !== null ? (monthToDateRevenue / target) * 100 : null,
+    remainingUsd: target !== null ? Math.max(0, target - monthToDateRevenue) : null,
+    daysInMonth,
+    daysElapsed,
+    projectedMonthEndRevenue,
+    projectedVsTargetUsd: target !== null ? projectedMonthEndRevenue - target : null,
+    onTrack: target !== null ? projectedMonthEndRevenue >= target : null,
+  };
 }
 
 function buildHealthSummary(input: {
@@ -283,9 +320,7 @@ export function buildStatusSnapshot(
     never: jobs.filter((job) => job.lastStatus === "never").length,
   };
   const since24h = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-  const monthStart = `${todayUtc(now).slice(0, 7)}-01`;
-  const target = parseRevenueTarget(getKv(db, MONTHLY_REVENUE_TARGET_KV_KEY));
-  const mtdRevenue = getRangeTotals(db, monthStart, todayUtc(now)).revenue;
+  const revenueTarget = buildRevenueTargetStatus(db, now);
   const tokenExpiry = getTokenExpiryStatus(db, now);
   const apiSummary24h = getApiCallSummary(db, since24h);
   const counts = {
@@ -320,13 +355,7 @@ export function buildStatusSnapshot(
     recentChanges: listInventoryChanges(db, 5),
     statsFreshness: getStatsFreshness(db),
     counts,
-    revenueTarget: {
-      configuredTargetUsd: target,
-      monthStart,
-      monthToDateRevenue: mtdRevenue,
-      progressPct: target !== null ? (mtdRevenue / target) * 100 : null,
-      remainingUsd: target !== null ? Math.max(0, target - mtdRevenue) : null,
-    },
+    revenueTarget,
     runtime,
     health,
   };

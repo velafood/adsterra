@@ -38,6 +38,8 @@ export interface AppConfig {
   dashboardPort: number;
   dashboardUser?: string;
   dashboardPassword?: string;
+  /** Optional USD→IDR rate for dashboard estimates (no external API call). */
+  usdIdrRate?: number;
   /** Parallel pages checked per site during deployment verification (1..16). Default 3. */
   verifyConcurrency: number;
 }
@@ -54,6 +56,16 @@ function intFromEnv(value: string | undefined, fallback: number, name: string): 
 function nonEmpty(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+function optionalPositiveNumber(value: string | undefined, name: string): number | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new AdsterraConfigError(`${name} must be a positive number, got: ${value}`);
+  }
+  return parsed;
 }
 
 /**
@@ -109,6 +121,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dashboardPort: intFromEnv(env.DASHBOARD_PORT, 8787, "DASHBOARD_PORT"),
     dashboardUser: nonEmpty(env.DASHBOARD_USER),
     dashboardPassword: nonEmpty(env.DASHBOARD_PASSWORD),
+    usdIdrRate: optionalPositiveNumber(env.USD_IDR_RATE, "USD_IDR_RATE"),
     verifyConcurrency: parseVerifyConcurrency(env.VERIFY_CONCURRENCY),
   };
 }

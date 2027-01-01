@@ -8,7 +8,7 @@ Arsitektur di VPS:
 VPS (Ubuntu 24.04)
 ├─ adsterra-worker.service     : node ... src/cli.ts worker (scheduler: sync, report, alert, verify-sites)
 ├─ adsterra-dashboard.service  : node ... src/cli.ts dashboard (127.0.0.1:8787, read-only)
-├─ SQLite                      : /home/adsterra/adsterra/data/adsterra.db
+├─ SQLite                      : /home/adsterra/projects/adsterra/data/adsterra.db
 ├─ Chromium (playwright-core)  : /home/adsterra/.cache/ms-playwright
 └─ cron 03:30 UTC              : /home/adsterra/backups/adsterra-*.db.gz (14 hari)
 ```
@@ -77,10 +77,10 @@ Pilih salah satu:
 rsync -az --delete \
   --exclude node_modules --exclude data --exclude dist-sites --exclude .env --exclude .git \
   -e "ssh -i ~/.ssh/adsterra_vps" \
-  ./ root@<IP_VPS>:/home/adsterra/adsterra/
+  ./ root@<IP_VPS>:/home/adsterra/projects/adsterra/
 ```
 
-**Opsi B — dari GitHub:** clone ke `/root/adsterra` dulu (repo `velafood/adsterra` sekarang public, jadi tidak perlu PAT), lalu script akan menyalinnya ke `/home/adsterra/adsterra`:
+**Opsi B — dari GitHub:** clone ke `/root/adsterra` dulu (repo `velafood/adsterra` sekarang public, jadi tidak perlu PAT), lalu script akan menyalinnya ke `/home/adsterra/projects/adsterra`:
 
 ```bash
 git clone https://github.com/velafood/adsterra.git /root/adsterra
@@ -89,7 +89,7 @@ git clone https://github.com/velafood/adsterra.git /root/adsterra
 ### 3b. Jalankan bootstrap
 
 ```bash
-cd /root/adsterra   # atau lokasi repo hasil Opsi A (mis. /home/adsterra/adsterra)
+cd /root/adsterra   # atau lokasi repo hasil Opsi A (mis. /home/adsterra/projects/adsterra)
 sudo bash deploy/setup-vps.sh
 ```
 
@@ -98,7 +98,7 @@ Script (`deploy/setup-vps.sh`) otomatis:
 2. Membuat swap 2 GB.
 3. Install **Node.js 26** (NodeSource).
 4. Membuat user `adsterra` (sudo), menyalin SSH key root ke user tersebut, mengaktifkan **UFW** (22/80/443).
-5. Menyalin repo ke `/home/adsterra/adsterra` + `npm ci`.
+5. Menyalin repo ke `/home/adsterra/projects/adsterra` + `npm ci`.
 6. Install **Chromium + dependency OS** untuk Playwright 1.64.0 ke `/home/adsterra/.cache/ms-playwright`.
 7. Membuat `.env` dari `.env.example` (mode `fixture`, `VERIFY_CONCURRENCY=8`).
 8. Install `systemd` unit (`adsterra-worker`, `adsterra-dashboard`) dan cron backup SQLite harian.
@@ -113,7 +113,7 @@ sudo REPO_URL=https://github.com/<anda>/<repo>.git bash /path/to/setup-vps.sh
 
 ```bash
 sudo -iu adsterra
-cd /home/adsterra/adsterra
+cd /home/adsterra/projects/adsterra
 nano .env
 ```
 
@@ -146,7 +146,7 @@ Catatan:
 Masih sebagai user `adsterra`:
 
 ```bash
-cd /home/adsterra/adsterra
+cd /home/adsterra/projects/adsterra
 npx tsx src/cli.ts settings set api_token_expires_at 2027-06-03   # tanggal kedaluwarsa token (setelah punya token)
 npx tsx src/cli.ts doctor                                         # cek mode, DB, koneksi
 npx tsx src/cli.ts notify test --dry-run                          # cek pesan
@@ -183,7 +183,7 @@ Biarkan terminal itu terbuka, lalu buka `http://127.0.0.1:8787` di browser (logi
 ```bash
 sudo apt-get install -y caddy
 caddy hash-password --plaintext 'GANTI_PASSWORD_ANDA'   # copy hash hasil
-sudo cp /home/adsterra/adsterra/deploy/Caddyfile.example /etc/caddy/Caddyfile
+sudo cp /home/adsterra/projects/adsterra/deploy/Caddyfile.example /etc/caddy/Caddyfile
 sudo nano /etc/caddy/Caddyfile    # ganti domain & hash password
 # arahkan DNS A record dashboard.domainanda.com -> IP VPS, lalu:
 sudo systemctl reload caddy
@@ -196,7 +196,7 @@ Lalu di `.env` set `DASHBOARD_HOST=127.0.0.1` (tetap), dan buka `https://dashboa
 Sebagai user `adsterra`:
 
 ```bash
-cd /home/adsterra/adsterra
+cd /home/adsterra/projects/adsterra
 npx tsx src/cli.ts site build
 npx tsx src/cli.ts site verify --local --concurrency 8
 ```
@@ -211,12 +211,13 @@ npx tsx src/cli.ts site verify --local --concurrency 8
 - Backup manual: `sudo -u adsterra /usr/local/bin/adsterra-backup-db`.
 - Ambil ke laptop: `scp -i ~/.ssh/adsterra_vps adsterra@<IP>:/home/adsterra/backups/adsterra-*.db.gz .`
 - Restore: stop kedua service → `gunzip -c backup.db.gz > data/adsterra.db` (hapus `data/adsterra.db-wal` & `-shm` jika ada) → start lagi.
+- Runbook lengkap + checklist uji restore non-destruktif: [`backup-restore.md`](backup-restore.md).
 
 ## 9. Update aplikasi
 
 ```bash
 sudo -iu adsterra
-cd /home/adsterra/adsterra
+cd /home/adsterra/projects/adsterra
 git pull            # atau rsync ulang dari laptop
 npm ci
 exit
@@ -230,8 +231,8 @@ sudo systemctl restart adsterra-worker adsterra-dashboard
 | `Address already in use` / dashboard tidak bisa dibuka dari laptop | Dashboard bind `127.0.0.1:8787` — gunakan SSH tunnel (`ssh -N -L 8787:127.0.0.1:8787 ...`) atau Caddy |
 | Worker gagal `ADSTERRA_API_KEY is required` | Mode `live` tanpa token → isi token atau set `ADSTERRA_TRANSPORT=fixture` dulu |
 | `Gagal menjalankan Chromium` | Install browser dengan perintah di bagian 7; cek `journalctl -u adsterra-worker` |
-| `EACCES`/izin file di `data/` atau `.env` | `sudo chown -R adsterra:adsterra /home/adsterra/adsterra` |
-| `.env` tidak terbaca service | File harus ada di `/home/adsterra/adsterra/.env` (path sesuai `EnvironmentFile` di unit) |
+| `EACCES`/izin file di `data/` atau `.env` | `sudo chown -R adsterra:adsterra /home/adsterra/projects/adsterra` |
+| `.env` tidak terbaca service | File harus ada di `/home/adsterra/projects/adsterra/.env` (path sesuai `EnvironmentFile` di unit) |
 | Lupa password dashboard | Edit `DASHBOARD_PASSWORD` di `.env` lalu `sudo systemctl restart adsterra-dashboard` |
 
 ## 11. Sebelum kredit Vultr 30 hari habis

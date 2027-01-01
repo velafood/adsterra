@@ -91,7 +91,7 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 | `/deployments` | Riwayat verifikasi deploy (tabel `deployments`) |
 | `/alerts` | Riwayat alert terkirim (`alerts_sent`) |
 | `/changes` | Riwayat perubahan inventory (`inventory_changes`) |
-| `/status` | Operasional: health warning (job error, sync stale, token expiry, error API 401/403, belum ada domain), runtime info non-rahasia (transport live/fixture, API key terkonfigurasi ya/tidak, Telegram, quiet hours, concurrency), status 7 job worker, lease, token expiry, ringkasan API 24 jam, freshness data, progres target revenue bulanan (`monthly_revenue_target_usd`) |
+| `/status` | Operasional: health warning (job error, sync stale, token expiry, error API 401/403, belum ada domain), runtime info non-rahasia (transport live/fixture, API key terkonfigurasi ya/tidak, Telegram, quiet hours, concurrency, kurs USD/IDR), status 7 job worker, lease, token expiry, ringkasan API 24 jam, freshness data, progres target revenue bulanan (`monthly_revenue_target_usd`) + proyeksi akhir bulan run-rate + estimasi IDR opsional (`USD_IDR_RATE`) |
 | `/api-log` | Audit log panggilan API (`?errors=1` untuk hanya error) |
 | `/api/health` | JSON status server & jumlah baris DB |
 | `/api/status` | JSON snapshot operasional (jobs, locks, token, API summary, counts, target, runtime, health) |
@@ -101,7 +101,7 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 | `/api/portfolio?...` | JSON laporan portofolio (parameter sama dengan `/`, plus `domain=` dan `placement=`) |
 | `/export.csv?dataset=sites|placements|countries|subids|daily&...` | Download CSV; mendukung filter `domain=` dan `placement=` |
 
-Keamanan: read-only (hanya GET/HEAD), bind default `127.0.0.1`, security headers + CSP tanpa JS, opsional **Basic Auth** via `DASHBOARD_USER`/`DASHBOARD_PASSWORD` (flag `--no-auth` untuk menonaktifkan). Untuk akses publik gunakan reverse proxy (Nginx/Caddy) + HTTPS.
+Keamanan: read-only (hanya GET/HEAD), bind default `127.0.0.1`, security headers + CSP tanpa JS, opsional **Basic Auth** via `DASHBOARD_USER`/`DASHBOARD_PASSWORD` (flag `--no-auth` untuk menonaktifkan), plus **rate limit percobaan login gagal** (default 10 kegagalan / 5 menit → lockout 5 menit, HTTP 429 + `Retry-After`). Untuk akses publik gunakan reverse proxy (Nginx/Caddy) + HTTPS.
 
 ### Rekomendasi optimasi (rule-based, `src/analytics/recommendations.ts`)
 | Rule | Pemicu (default) | Prioritas |
@@ -197,6 +197,7 @@ Perilaku scheduler:
 | `DASHBOARD_HOST` | `127.0.0.1` | Bind host dashboard |
 | `DASHBOARD_PORT` | `8787` | Port dashboard |
 | `DASHBOARD_USER`, `DASHBOARD_PASSWORD` | – | Basic Auth dashboard (opsional; aktif bila keduanya diisi) |
+| `USD_IDR_RATE` | – | Opsional; kurs display-only untuk estimasi Rupiah di dashboard (tanpa call API eksternal) |
 | `ALERT_QUIET_HOURS` | `22:00-07:00` | Window quiet hours (`off` untuk menonaktifkan) |
 | `ALERT_UTC_OFFSET_MINUTES` | `420` | Offset zona waktu quiet hours (WIB = UTC+7) |
 
@@ -257,6 +258,8 @@ docs/
   architecture.md               desain sistem, skema DB, worker, roadmap
   ad-injection.md               kontrak site factory + auto-inject iklan untuk AI agent
   deploy-vps.md                 panduan deploy VPS (Vultr Singapore) langkah demi langkah
+  backup-restore.md             runbook backup & checklist uji restore SQLite
+  implementation-history.md     riwayat implementasi per tanggal/commit
   oracle-always-free.md         bot retry VM.Standard.A1.Flex Always Free (Batam) via GitHub Actions
 ```
 

@@ -99,3 +99,11 @@ Ringkasan konteks dan status terbaru untuk agent AI yang bekerja di VPS Contabo.
 - Domain/placement Adsterra **belum ada**; user akan melanjutkan implementasi dengan agent baru setelah tersedia.
 - Uji restore backup **ditunda** sampai data live masuk.
 - Tidak ada pertanyaan konfirmasi lain yang blocking saat ini.
+
+## 9. Update implementasi dashboard (1 Jan 2027)
+
+- Dashboard live VPS kini punya: `/status` + `/api/status` (health warning, runtime non-rahasia, job worker, token, API log, target & proyeksi bulanan + estimasi IDR via `USD_IDR_RATE`), `/readiness`, `/alerts`, `/changes`, `/api-log`, `/placements/<id>`, form rentang tanggal, proyeksi 7 hari, export CSV terfilter (`domain`/`placement`), dan JSON API `/api/alerts`, `/api/changes`, `/api/api-log`.
+- Keamanan: rate limit percobaan Basic Auth gagal (429 + `Retry-After`).
+- Ops: unit systemd di `deploy/` sudah sama dengan VPS (Node 26 side-by-side, `/home/adsterra/projects/adsterra`, `PLAYWRIGHT_BROWSERS_PATH`); workflow GitHub Actions sudah memakai versi action terbaru; runbook backup/restore ada di [`backup-restore.md`](backup-restore.md).
+- Riwayat lengkap: [`implementation-history.md`](implementation-history.md).
+- Status live: API key live & worker/dashboard aktif; akun masih **0 domain approved** (health warning `no_domains`). Uji restore penuh tetap ditunda sampai data live masuk.

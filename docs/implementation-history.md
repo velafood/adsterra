@@ -1,0 +1,56 @@
+# Riwayat Implementasi Adsterra Publisher Automation
+
+Catatan kronologis perubahan besar agar konteks dan keputusan mudah dilacak. Detail teknis ada di [`architecture.md`](architecture.md), kontrak iklan di [`ad-injection.md`](ad-injection.md), dan operasional VPS di [`deploy-vps.md`](deploy-vps.md).
+
+## 2026-12-29 — Migrasi VPS Contabo & akses dashboard
+
+- Kode Adsterra dipindahkan ke `/home/adsterra/projects/adsterra`; Node 26 dipasang **side-by-side** di `/home/adsterra/.local/node26` tanpa mengubah Node 20 sistem.
+- `adsterra-worker.service` dan `adsterra-dashboard.service` aktif (bind `127.0.0.1:8787`, Basic Auth).
+- Chromium Playwright tersedia di `/home/adsterra/.cache/ms-playwright`.
+- Backup SQLite harian via `/etc/cron.d/adsterra-backup` (03:30 UTC) ke `/home/adsterra/backups/`.
+- Dashboard diakses lewat Tailscale Serve port 8446 (`https://ruang-vps.tail3da299.ts.net:8446/`), bukan publik.
+- Detail: [`handoff-dashboard-adsterra.md`](handoff-dashboard-adsterra.md), [`migrate-contabo-vps.md`](migrate-contabo-vps.md), [`tailscale-dashboard-access.md`](tailscale-dashboard-access.md).
+
+## 2027-01-01 — Dashboard operasional lengkap (`4b9795f`)
+
+- Route baru:
+  - `/status` + `/api/status`: status 7 job worker, `job_locks`, token expiry, ringkasan `api_call_log` 24 jam, freshness `stats_daily`, jumlah baris tabel, progres target bulanan (`monthly_revenue_target_usd`).
+  - `/alerts`, `/changes`, `/api-log` (`?errors=1`): riwayat alert, perubahan inventory, audit panggilan API.
+  - `/readiness`: action center situs dari `sites/` + registry + `deployments` (checklist config, domainId, placement/snippet, konten, deployUrl, verifikasi, langkah manual berikutnya).
+  - `/placements/<id>`: drill-down satu placement (KPI, tren, negara, sub-id).
+- Analytics: form rentang tanggal GET tanpa JS di Overview/Sites/Site Detail, proyeksi 7 hari moving average, filter metrik per placement di `buildPortfolioReport`.
+- Export statis GitHub Pages ikut mengekspor halaman/route baru; form server-only di-strip dari snapshot.
+- Verifikasi: `typecheck`, **221 test**, build, export demo, restart service VPS, deploy Pages sukses.
+- Detail: [`architecture.md`](architecture.md).
+
+## 2027-01-01 — Health warning, runtime info, export & JSON API (`7085974`)
+
+- `/status` + `/api/status`:
+  - Health checks: job error, sync-stats stale/belum jalan, token expiry, error API 401/403, error API umum, belum ada domain, mode live tanpa API key.
+  - Runtime non-rahasia: transport `live`/`fixture`, status API key (boolean), base URL, Telegram terkonfigurasi, quiet hours, `VERIFY_CONCURRENCY`, interval sync, retry delay.
+- Export & integrasi:
+  - `/export.csv` mendukung `domain=` dan `placement=`; link export CSV terfilter di halaman Overview/Sites/Site Detail/Placement Detail.
+  - `/api/portfolio` mendukung `placement=`.
+  - Endpoint JSON baru: `/api/alerts`, `/api/changes`, `/api/api-log` (`?limit=&errors=1`), ikut diekspor ke GitHub Pages.
+- Verifikasi: `typecheck`, **221 test**, build, export demo, service VPS restart, deploy Pages sukses (`run 53177155975`).
+
+## 2027-01-01 — Proyeksi bulanan, hardening auth & operasional (#3 + #5)
+
+### Analytics & target
+- `RevenueTargetStatus` kini menghitung `daysElapsed`, `daysInMonth`, `projectedMonthEndRevenue` (run-rate `MTD / hari berjalan × hari dalam bulan`), `projectedVsTargetUsd`, dan `onTrack`.
+- Ditampilkan di `/status` dan ringkasan Overview (`Target Bulanan`): progres, proyeksi akhir bulan, status on-track/di bawah target, surplus/kurang terhadap target.
+- Env opsional `USD_IDR_RATE`: estimasi Rupiah display-only untuk MTD & proyeksi akhir bulan (tanpa call API kurs eksternal); nilai kurs juga tampil di Runtime & Konfigurasi.
+
+### Hardening operasional & keamanan
+- **Rate limit Basic Auth**: default maksimal 10 kegagalan per 5 menit per alamat klien → lockout 5 menit, respons HTTP 429 + `Retry-After`; login sukses mereset counter. Dapat dikonfigurasi lewat opsi `authRateLimit` di server (untuk test).
+- **Unit systemd repo disamakan dengan VPS**: `deploy/adsterra-worker.service` & `deploy/adsterra-dashboard.service` memakai `/home/adsterra/projects/adsterra`, Node `/home/adsterra/.local/node26/bin/node`, `PLAYWRIGHT_BROWSERS_PATH`.
+- `deploy/setup-vps.sh`: default `APP_DIR=/home/${APP_USER}/projects/adsterra`, membuat symlink Node 26 untuk path unit, dan menyesuaikan path saat instalasi unit/backup.
+- `deploy/backup-db.sh`: default `APP_DIR=/home/adsterra/projects/adsterra`.
+- GitHub Actions dinaikkan ke versi yang tidak memakai Node 20 runtime: `actions/checkout@v7`, `actions/setup-node@v7`, `actions/configure-pages@v6`, `actions/upload-pages-artifact@v5`, `actions/deploy-pages@v5` (dashboard & sites workflow; oracle grabber checkout@v7).
+- Runbook baru [`backup-restore.md`](backup-restore.md): prosedur backup, checklist uji restore non-destruktif, prosedur restore penuh, dan status penundaan uji restore sampai data live masuk.
+- Dokumentasi path VPS diselaraskan (`deploy-vps.md`, `oracle-always-free.md`, README, architecture).
+- Verifikasi: `bash -n deploy/setup-vps.sh deploy/backup-db.sh`, `node --check scripts/oracle-grab.mjs`, `npm run typecheck`, **223 test**, `npm run build`, export statis demo, restart dashboard VPS, deploy GitHub Pages.
+
+### Status saat ini
+- Akun Adsterra live terhubung (`ADSTERRA_API_KEY` terkonfigurasi) tetapi **0 domain approved**; dashboard live menampilkan health warning `no_domains` dan data revenue kosong.
+- Backlog berikutnya: #4 site factory/publishing lanjutan (RSS/OG/JSON-LD, status build di readiness, `site new`), lalu #6 skala besar (multi-akun/Postgres) bila diperlukan.

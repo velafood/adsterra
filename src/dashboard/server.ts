@@ -16,6 +16,7 @@ import { loadAllSites } from "../site/config.js";
 import { escapeHtml } from "../site/html.js";
 import {
   buildReadinessRows,
+  buildRevenueTargetStatus,
   buildStatusSnapshot,
   type DashboardRuntimeInfo,
 } from "./ops.js";
@@ -55,6 +56,10 @@ export interface DashboardOptions {
   auth?: DashboardAuth | null;
   /** Non-secret runtime config shown on /status (mode, quiet hours, etc.). */
   runtime?: DashboardRuntimeInfo | null;
+  /** Failed Basic Auth limiter; `false` disables it. */
+  authRateLimit?:
+    | false
+    | { maxFailures?: number; windowMs?: number; lockoutMs?: number };
 }
 
 export interface DashboardServerOptions extends DashboardOptions {
@@ -176,6 +181,15 @@ export function createDashboardHandler(
   const registryDir = opts.registryDir ?? "ads/registry/adsterra";
   const auth = opts.auth ?? null;
   const runtime = opts.runtime ?? null;
+  const authRateLimit =
+    auth && opts.authRateLimit !== false
+      ? {
+          maxFailures: opts.authRateLimit?.maxFailures ?? 10,
+          windowMs: opts.authRateLimit?.windowMs ?? 5 * 60_000,
+          lockoutMs: opts.authRateLimit?.lockoutMs ?? 5 * 60_000,
+        }
+      : null;
+  const authFailures = new Map<string, { failures: number[]; lockedUntil: number }>();
 
   const send = (
     res: ServerResponse,
@@ -208,18 +222,71 @@ export function createDashboardHandler(
         );
         return;
       }
-      if (auth && !basicAuthOk(req.headers.authorization, auth)) {
-        res.writeHead(401, {
-          ...SECURITY_HEADERS,
-          "www-authenticate": 'Basic realm="Adsterra Dashboard", charset="UTF-8"',
-          "content-type": "text/html; charset=utf-8",
-        });
-        res.end(
-          method === "HEAD"
-            ? undefined
-            : renderMessagePage("401 Unauthorized", "Login diperlukan untuk mengakses dashboard."),
-        );
-        return;
+      if (auth) {
+        const limiterKey = req.socket.remoteAddress ?? "unknown";
+        const nowMs = now().getTime();
+        const state = authFailures.get(limiterKey);
+        if (state && state.lockedUntil > nowMs) {
+          const retryAfter = Math.max(1, Math.ceil((state.lockedUntil - nowMs) / 1000));
+          res.writeHead(429, {
+            ...SECURITY_HEADERS,
+            "retry-after": String(retryAfter),
+            "content-type": "text/html; charset=utf-8",
+          });
+          res.end(
+            method === "HEAD"
+              ? undefined
+              : renderMessagePage(
+                  "429 Too Many Requests",
+                  `Terlalu banyak percobaan login gagal. Coba lagi dalam ${retryAfter} detik.`,
+                ),
+          );
+          return;
+        }
+        if (!basicAuthOk(req.headers.authorization, auth)) {
+          if (authRateLimit) {
+            let nextState = state;
+            if (!nextState) {
+              nextState = { failures: [], lockedUntil: 0 };
+              authFailures.set(limiterKey, nextState);
+            }
+            nextState.failures = nextState.failures.filter(
+              (timestamp) => timestamp > nowMs - authRateLimit.windowMs,
+            );
+            nextState.failures.push(nowMs);
+            if (nextState.failures.length >= authRateLimit.maxFailures) {
+              nextState.failures = [];
+              nextState.lockedUntil = nowMs + authRateLimit.lockoutMs;
+              const retryAfter = Math.max(1, Math.ceil(authRateLimit.lockoutMs / 1000));
+              res.writeHead(429, {
+                ...SECURITY_HEADERS,
+                "retry-after": String(retryAfter),
+                "content-type": "text/html; charset=utf-8",
+              });
+              res.end(
+                method === "HEAD"
+                  ? undefined
+                  : renderMessagePage(
+                      "429 Too Many Requests",
+                      `Terlalu banyak percobaan login gagal. Coba lagi dalam ${retryAfter} detik.`,
+                    ),
+              );
+              return;
+            }
+          }
+          res.writeHead(401, {
+            ...SECURITY_HEADERS,
+            "www-authenticate": 'Basic realm="Adsterra Dashboard", charset="UTF-8"',
+            "content-type": "text/html; charset=utf-8",
+          });
+          res.end(
+            method === "HEAD"
+              ? undefined
+              : renderMessagePage("401 Unauthorized", "Login diperlukan untuk mengakses dashboard."),
+          );
+          return;
+        }
+        if (state) authFailures.delete(limiterKey);
       }
 
       const current = now();
@@ -361,6 +428,10 @@ export function createDashboardHandler(
           renderOverviewPage(report, {
             ...(displayDays !== undefined ? { days: displayDays } : {}),
             generatedAt: current.toISOString(),
+            revenueTarget: buildRevenueTargetStatus(db, current),
+            ...(runtime?.usdIdrRate !== undefined && runtime.usdIdrRate !== null
+              ? { usdIdrRate: runtime.usdIdrRate }
+              : {}),
           }),
         );
         return;

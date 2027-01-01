@@ -6,7 +6,7 @@
 #   sudo bash deploy/setup-vps.sh
 # Optional overrides:
 #   REPO_URL=https://github.com/<you>/<repo>.git sudo -E bash deploy/setup-vps.sh
-#   APP_USER=adsterra APP_DIR=/home/adsterra/adsterra VERIFY_CONCURRENCY=8 sudo -E bash deploy/setup-vps.sh
+#   APP_USER=adsterra APP_DIR=/home/adsterra/projects/adsterra VERIFY_CONCURRENCY=8 sudo -E bash deploy/setup-vps.sh
 #
 # What it does:
 #   - apt update/upgrade + base packages (git, sqlite3, ufw, fail2ban, ...)
@@ -20,7 +20,7 @@
 set -euo pipefail
 
 APP_USER="${APP_USER:-adsterra}"
-APP_DIR="${APP_DIR:-/home/${APP_USER}/adsterra}"
+APP_DIR="${APP_DIR:-/home/${APP_USER}/projects/adsterra}"
 REPO_URL="${REPO_URL:-}"
 SWAP_SIZE_GB="${SWAP_SIZE_GB:-2}"
 NODE_MAJOR="${NODE_MAJOR:-26}"
@@ -70,6 +70,12 @@ if ! id -u "${APP_USER}" >/dev/null 2>&1; then
   usermod -aG sudo "${APP_USER}"
 fi
 APP_HOME="$(getent passwd "${APP_USER}" | cut -d: -f6)"
+
+log "Siapkan path Node ${NODE_MAJOR} untuk systemd unit (${APP_HOME}/.local/node26/bin/node)"
+NODE_BIN="$(command -v node)"
+install -d -o "${APP_USER}" -g "${APP_USER}" "${APP_HOME}/.local/node26/bin"
+ln -sfn "${NODE_BIN}" "${APP_HOME}/.local/node26/bin/node"
+
 # Source keys: root (Vultr) or the default ubuntu user (Oracle Cloud images).
 KEY_SOURCE=""
 if [ -s /root/.ssh/authorized_keys ]; then
@@ -132,14 +138,14 @@ chown "${APP_USER}:${APP_USER}" "${APP_DIR}/.env"
 log "Install systemd units"
 install -m 644 "${APP_DIR}/deploy/adsterra-worker.service" /etc/systemd/system/adsterra-worker.service
 install -m 644 "${APP_DIR}/deploy/adsterra-dashboard.service" /etc/systemd/system/adsterra-dashboard.service
-sed -i "s|/home/adsterra/adsterra|${APP_DIR}|g; s|^User=adsterra$|User=${APP_USER}|; s|^Group=adsterra$|Group=${APP_USER}|" \
+sed -i "s|/home/adsterra/projects/adsterra|${APP_DIR}|g; s|/home/adsterra/.cache|${APP_HOME}/.cache|g; s|/home/adsterra/.local/node26|${APP_HOME}/.local/node26|g; s|^User=adsterra$|User=${APP_USER}|; s|^Group=adsterra$|Group=${APP_USER}|" \
   /etc/systemd/system/adsterra-worker.service /etc/systemd/system/adsterra-dashboard.service
 systemctl daemon-reload
 
 log "Install backup SQLite harian (cron 03:30 UTC / 10:30 WIB)"
 install -d -m 700 -o "${APP_USER}" -g "${APP_USER}" "${APP_HOME}/backups"
 install -m 755 "${APP_DIR}/deploy/backup-db.sh" /usr/local/bin/adsterra-backup-db
-sed -i "s|/home/adsterra/adsterra|${APP_DIR}|g; s|/home/adsterra/backups|${APP_HOME}/backups|g" /usr/local/bin/adsterra-backup-db
+sed -i "s|/home/adsterra/projects/adsterra|${APP_DIR}|g; s|/home/adsterra/backups|${APP_HOME}/backups|g" /usr/local/bin/adsterra-backup-db
 cat > /etc/cron.d/adsterra-backup <<EOF
 # Backup SQLite harian 03:30 UTC (10:30 WIB); simpan 14 hari
 30 3 * * * ${APP_USER} /usr/local/bin/adsterra-backup-db >> /var/log/adsterra-backup.log 2>&1

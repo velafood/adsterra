@@ -158,6 +158,7 @@ describe("dashboard render functions", () => {
     expect(html).toContain('value="2026-12-20"');
     expect(html).toContain("Proyeksi 7 Hari");
     expect(html).toContain('href="/placements/34895644"');
+    expect(html).not.toContain("Target Bulanan");
     // No client-side JS is shipped.
     expect(html).not.toContain("<script");
   });
@@ -340,6 +341,7 @@ describe("dashboard HTTP server", () => {
         verifyConcurrency: 8,
         statsSyncIntervalMinutes: 30,
         workerRetryDelayMs: 300000,
+        usdIdrRate: 16000,
       },
     });
   });
@@ -360,6 +362,8 @@ describe("dashboard HTTP server", () => {
     expect(html).toContain("Portfolio Overview");
     expect(html).toContain("$124.45");
     expect(html).toContain("example-tech.com");
+    expect(html).toContain("Target Bulanan");
+    expect(html).toContain("Proyeksi akhir bulan (run-rate)");
 
     const sevenDays = await fetch(`${server.url}/?days=7`);
     expect(sevenDays.status).toBe(200);
@@ -440,6 +444,10 @@ describe("dashboard HTTP server", () => {
     expect(statusHtml).toContain("Runtime & Konfigurasi");
     expect(statusHtml).toContain("terkonfigurasi");
     expect(statusHtml).toContain("22:00-07:00");
+    expect(statusHtml).toContain("Proyeksi akhir bulan (run-rate)");
+    expect(statusHtml).toContain("di bawah target");
+    expect(statusHtml).toContain("Estimasi kurs Rp 16.000/USD");
+    expect(statusHtml).toMatch(/Rp 1\.991\.\d{3}/);
     expect(statusHtml).not.toContain("ADSTERRA_API_KEY=");
 
     const statusRes = await fetch(`${server.url}/api/status`);
@@ -448,10 +456,23 @@ describe("dashboard HTTP server", () => {
       jobSummary: { total: number; ok: number; error: number; never: number };
       tokenExpiry: { level: string; expiresOn: string } | null;
       apiSummary24h: { total: number; ok: number; errors: number; cached: number };
-      revenueTarget: { configuredTargetUsd: number | null; monthToDateRevenue: number };
+      revenueTarget: {
+        configuredTargetUsd: number | null;
+        monthToDateRevenue: number;
+        daysInMonth: number;
+        daysElapsed: number;
+        projectedMonthEndRevenue: number;
+        projectedVsTargetUsd: number | null;
+        onTrack: boolean | null;
+      };
       statsFreshness: { latestDate: string | null };
       counts: { alertsSent: number; inventoryChanges: number };
-      runtime: { transport: string; apiKeyConfigured: boolean; verifyConcurrency: number };
+      runtime: {
+        transport: string;
+        apiKeyConfigured: boolean;
+        verifyConcurrency: number;
+        usdIdrRate: number | null;
+      };
       health: { status: string; checks: Array<{ key: string; severity: string }> };
     };
     expect(snapshot.jobSummary).toEqual({ total: 7, ok: 1, error: 1, never: 5 });
@@ -459,12 +480,18 @@ describe("dashboard HTTP server", () => {
     expect(snapshot.apiSummary24h).toMatchObject({ total: 2, ok: 1, errors: 1, cached: 0 });
     expect(snapshot.revenueTarget.configuredTargetUsd).toBe(500);
     expect(snapshot.revenueTarget.monthToDateRevenue).toBeCloseTo(124.45, 2);
+    expect(snapshot.revenueTarget.daysInMonth).toBe(31);
+    expect(snapshot.revenueTarget.daysElapsed).toBe(27);
+    expect(snapshot.revenueTarget.projectedMonthEndRevenue).toBeCloseTo(142.893, 2);
+    expect(snapshot.revenueTarget.projectedVsTargetUsd).toBeCloseTo(-357.107, 2);
+    expect(snapshot.revenueTarget.onTrack).toBe(false);
     expect(snapshot.statsFreshness.latestDate).toBe("2026-12-26");
     expect(snapshot.counts).toMatchObject({ alertsSent: 1, inventoryChanges: 1 });
     expect(snapshot.runtime).toMatchObject({
       transport: "live",
       apiKeyConfigured: true,
       verifyConcurrency: 8,
+      usdIdrRate: 16000,
     });
     expect(snapshot.health.status).toBe("critical");
     expect(snapshot.health.checks).toEqual(
@@ -665,6 +692,40 @@ describe("dashboard HTTP server", () => {
     expect(head.status).toBe(200);
     expect(Number(head.headers.get("content-length"))).toBeGreaterThan(100);
     expect(await head.text()).toBe("");
+  });
+
+  it("rate-limits failed Basic Auth attempts and recovers after lockout", async () => {
+    let clock = NOW.getTime();
+    const limitedServer = await startDashboardServer({
+      db,
+      port: 0,
+      now: () => new Date(clock),
+      auth: { username: "admin", password: "secret" },
+      authRateLimit: { maxFailures: 2, windowMs: 60_000, lockoutMs: 10_000 },
+    });
+    try {
+      const wrong = {
+        authorization: `Basic ${Buffer.from("admin:wrong").toString("base64")}`,
+      };
+      const right = {
+        authorization: `Basic ${Buffer.from("admin:secret").toString("base64")}`,
+      };
+      const first = await fetch(`${limitedServer.url}/`, { headers: wrong });
+      expect(first.status).toBe(401);
+      const second = await fetch(`${limitedServer.url}/`, { headers: wrong });
+      expect(second.status).toBe(429);
+      expect(second.headers.get("retry-after")).toBe("10");
+      expect(await second.text()).toContain("Terlalu banyak percobaan login gagal");
+      const stillLocked = await fetch(`${limitedServer.url}/`, { headers: right });
+      expect(stillLocked.status).toBe(429);
+      clock += 11_000;
+      const unlocked = await fetch(`${limitedServer.url}/`, { headers: right });
+      expect(unlocked.status).toBe(200);
+      const wrongAgain = await fetch(`${limitedServer.url}/`, { headers: wrong });
+      expect(wrongAgain.status).toBe(401);
+    } finally {
+      await limitedServer.close();
+    }
   });
 
   it("enforces Basic Auth when configured", async () => {

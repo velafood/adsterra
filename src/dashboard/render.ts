@@ -13,7 +13,11 @@ import {
 import type { Recommendation, RecommendationPriority } from "../analytics/recommendations.js";
 import { pctChange } from "../report/daily.js";
 import { escapeHtml as esc } from "../site/html.js";
-import type { OperationsStatusSnapshot, SiteReadinessRow } from "./ops.js";
+import type {
+  OperationsStatusSnapshot,
+  RevenueTargetStatus,
+  SiteReadinessRow,
+} from "./ops.js";
 
 const DASHBOARD_CSS = `
 :root { color-scheme: light dark; --bg:#f6f8fb; --card:#ffffff; --fg:#17202a; --muted:#5b6774; --border:#e1e7ee; --accent:#0f6fff; --good:#0a8a4a; --bad:#d23c3c; --warn:#b26a00; --chip:#eef3f9; }
@@ -193,6 +197,42 @@ function fmtInt(value: number): string {
 
 function fmtPct(value: number): string {
   return `${value.toFixed(2)}%`;
+}
+
+function fmtIdrFromUsd(usd: number, rate: number): string {
+  return `Rp ${Math.round(usd * rate).toLocaleString("id-ID")}`;
+}
+
+export function renderRevenueTargetBody(
+  target: RevenueTargetStatus,
+  usdIdrRate?: number | null,
+): string {
+  const configured = target.configuredTargetUsd !== null;
+  const progress = configured
+    ? `<div class="progress"><span style="width:${Math.max(0, Math.min(100, target.progressPct ?? 0)).toFixed(1)}%"></span></div>`
+    : "";
+  const projectionBadge = configured
+    ? `<span class="badge badge-${target.onTrack ? "active" : "warning"}">${target.onTrack ? "on track" : "di bawah target"}</span>`
+    : "";
+  const vsTarget = configured
+    ? target.projectedVsTargetUsd !== null && target.projectedVsTargetUsd >= 0
+      ? `Proyeksi surplus <strong>${fmtUsd(target.projectedVsTargetUsd)}</strong> di atas target.`
+      : `Proyeksi kurang <strong>${fmtUsd(Math.abs(target.projectedVsTargetUsd ?? 0))}</strong> dari target.`
+    : `Belum ada target bulanan. Set dengan <code>npx tsx src/cli.ts settings set monthly_revenue_target_usd 500</code>.`;
+  const idrLine =
+    usdIdrRate !== undefined && usdIdrRate !== null && usdIdrRate > 0
+      ? `<p class="empty">Estimasi kurs Rp ${usdIdrRate.toLocaleString("id-ID")}/USD: MTD <strong>${fmtIdrFromUsd(target.monthToDateRevenue, usdIdrRate)}</strong> · proyeksi akhir bulan <strong>${fmtIdrFromUsd(target.projectedMonthEndRevenue, usdIdrRate)}</strong> (display-only).</p>`
+      : "";
+  return `
+    <p class="small">Bulan berjalan UTC mulai ${esc(target.monthStart)} · hari ke-${target.daysElapsed}/${target.daysInMonth}.</p>
+    ${
+      configured
+        ? `<p class="small"><strong>${fmtUsd(target.monthToDateRevenue)}</strong> dari <strong>${fmtUsd(target.configuredTargetUsd ?? 0)}</strong> (${(target.progressPct ?? 0).toFixed(1)}%) · sisa ${fmtUsd(target.remainingUsd ?? 0)}</p>${progress}`
+        : ""
+    }
+    <p class="small">Proyeksi akhir bulan (run-rate): <strong>${fmtUsd(target.projectedMonthEndRevenue)}</strong> ${projectionBadge}</p>
+    <p class="empty">${vsTarget}</p>
+    ${idrLine}`;
 }
 
 function changeCell(pct: number | null): string {
@@ -409,8 +449,19 @@ export function renderForecastPanel(report: PortfolioReport): string {
 
 export function renderOverviewPage(
   report: PortfolioReport,
-  opts: { days?: number; generatedAt?: string } = {},
+  opts: {
+    days?: number;
+    generatedAt?: string;
+    revenueTarget?: RevenueTargetStatus;
+    usdIdrRate?: number | null;
+  } = {},
 ): string {
+  const targetBlock =
+    opts.revenueTarget &&
+    (opts.revenueTarget.configuredTargetUsd !== null ||
+      (opts.usdIdrRate !== undefined && opts.usdIdrRate !== null))
+      ? `<h2>Target Bulanan</h2><div class="panel">${renderRevenueTargetBody(opts.revenueTarget, opts.usdIdrRate)}</div>`
+      : "";
   const body = `
     <div class="page-head">
       <div>
@@ -429,6 +480,7 @@ export function renderOverviewPage(
       ${renderTrendChart(report.daily)}
     </div>
     ${renderForecastPanel(report)}
+    ${targetBlock}
     <h2>Rekomendasi Optimasi</h2>
     <div class="panel">${renderRecommendations(report.recommendations)}</div>
     <h2>Situs</h2>
@@ -638,8 +690,8 @@ export function renderStatusPage(
       ? `${fmtUsd(target.monthToDateRevenue)} / ${fmtUsd(target.configuredTargetUsd)}`
       : "belum diatur";
   const targetNote =
-    target.progressPct !== null
-      ? `${target.progressPct.toFixed(1)}% bulan ini (sejak ${target.monthStart})`
+    target.configuredTargetUsd !== null
+      ? `${(target.progressPct ?? 0).toFixed(1)}% · proyeksi ${fmtUsd(target.projectedMonthEndRevenue)} (${target.onTrack ? "on track" : "di bawah target"})`
       : `MTD ${fmtUsd(target.monthToDateRevenue)} · atur via settings monthly_revenue_target_usd`;
 
   const jobRows = snapshot.jobs
@@ -685,12 +737,7 @@ export function renderStatusPage(
     )
     .join("");
 
-  const targetPanel =
-    target.configuredTargetUsd === null
-      ? `<p class="empty">Belum ada target revenue bulanan. Set dengan <code>npx tsx src/cli.ts settings set monthly_revenue_target_usd 500</code>.</p>`
-      : `<p class="small"><strong>${fmtUsd(target.monthToDateRevenue)}</strong> dari <strong>${fmtUsd(target.configuredTargetUsd)}</strong> (${(target.progressPct ?? 0).toFixed(1)}%) · sisa ${fmtUsd(target.remainingUsd ?? 0)}</p>
-        <div class="progress"><span style="width:${Math.max(0, Math.min(100, target.progressPct ?? 0)).toFixed(1)}%"></span></div>
-        <p class="empty">Bulan berjalan UTC mulai ${esc(target.monthStart)}.</p>`;
+  const targetPanel = renderRevenueTargetBody(target, snapshot.runtime?.usdIdrRate ?? null);
 
   const tokenPanel = token
     ? `<p class="small">Expires on <strong>${esc(token.expiresOn)}</strong> (${esc(token.raw)}) · <span class="badge badge-${esc(token.level)}">${esc(token.level)}</span></p>
@@ -717,6 +764,7 @@ export function renderStatusPage(
         <tr><td>Verify concurrency</td><td>${snapshot.runtime.verifyConcurrency ?? "—"}</td></tr>
         <tr><td>Interval sync-stats</td><td>${snapshot.runtime.statsSyncIntervalMinutes !== undefined ? `${snapshot.runtime.statsSyncIntervalMinutes} menit` : "—"}</td></tr>
         <tr><td>Worker retry delay</td><td>${snapshot.runtime.workerRetryDelayMs !== undefined ? `${Math.round(snapshot.runtime.workerRetryDelayMs / 1000)} detik` : "—"}</td></tr>
+        <tr><td>Kurs USD/IDR</td><td>${snapshot.runtime.usdIdrRate !== undefined && snapshot.runtime.usdIdrRate !== null ? `Rp ${snapshot.runtime.usdIdrRate.toLocaleString("id-ID")}/USD` : "tidak diatur"}</td></tr>
       </tbody></table></div>`
     : `<p class="empty">Runtime info tidak tersedia.</p>`;
 

@@ -104,6 +104,15 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ DASHBOARD_PORT: "0" })).toThrow(AdsterraConfigError);
   });
 
+  it("parses optional USD_IDR_RATE with validation", () => {
+    expect(loadConfig({}).usdIdrRate).toBeUndefined();
+    expect(loadConfig({ USD_IDR_RATE: "16000" }).usdIdrRate).toBe(16000);
+    expect(loadConfig({ USD_IDR_RATE: "15500.5" }).usdIdrRate).toBe(15500.5);
+    expect(() => loadConfig({ USD_IDR_RATE: "0" })).toThrow(AdsterraConfigError);
+    expect(() => loadConfig({ USD_IDR_RATE: "-1" })).toThrow(AdsterraConfigError);
+    expect(() => loadConfig({ USD_IDR_RATE: "abc" })).toThrow(AdsterraConfigError);
+  });
+
   it("adds verification concurrency with bounds (1..16, default 3)", () => {
     expect(loadConfig({}).verifyConcurrency).toBe(3);
     expect(loadConfig({ VERIFY_CONCURRENCY: "6" }).verifyConcurrency).toBe(6);

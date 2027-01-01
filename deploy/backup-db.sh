@@ -6,7 +6,7 @@ set -euo pipefail
 # dari direktori yang tidak bisa diakses user adsterra (mis. cwd /root).
 cd /
 
-APP_DIR="${APP_DIR:-/home/adsterra/adsterra}"
+APP_DIR="${APP_DIR:-/home/adsterra/projects/adsterra}"
 DB="${APP_DIR}/data/adsterra.db"
 BACKUP_DIR="${BACKUP_DIR:-/home/adsterra/backups}"
 KEEP_DAYS="${KEEP_DAYS:-14}"

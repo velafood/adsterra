@@ -7,10 +7,11 @@ Wants=network-online.target
 Type=simple
 User=adsterra
 Group=adsterra
-WorkingDirectory=/home/adsterra/adsterra
-EnvironmentFile=/home/adsterra/adsterra/.env
+WorkingDirectory=/home/adsterra/projects/adsterra
+EnvironmentFile=/home/adsterra/projects/adsterra/.env
 Environment=NODE_ENV=production
-ExecStart=/usr/bin/node /home/adsterra/adsterra/node_modules/tsx/dist/cli.mjs src/cli.ts worker
+Environment=PLAYWRIGHT_BROWSERS_PATH=/home/adsterra/.cache/ms-playwright
+ExecStart=/home/adsterra/.local/node26/bin/node /home/adsterra/projects/adsterra/node_modules/tsx/dist/cli.mjs src/cli.ts worker
 Restart=always
 RestartSec=10
 NoNewPrivileges=true
