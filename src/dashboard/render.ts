@@ -152,6 +152,33 @@ export function rangeForm(period: Period, basePath = "/"): string {
   </form>`;
 }
 
+export function renderCsvExportLinks(
+  period: Period,
+  filter: { domain?: string; placement?: number } = {},
+): string {
+  const datasets: Array<[string, string]> = [
+    ["daily", "Harian"],
+    ["sites", "Situs"],
+    ["placements", "Placement"],
+    ["countries", "Negara"],
+    ["subids", "Sub ID"],
+  ];
+  const links = datasets
+    .map(([dataset, label]) => {
+      const params = new URLSearchParams({
+        dataset,
+        start: period.startDate,
+        end: period.endDate,
+      });
+      if (filter.domain) params.set("domain", filter.domain);
+      if (filter.placement !== undefined) params.set("placement", String(filter.placement));
+      const href = `/export.csv?${params.toString()}`;
+      return `<a href="${esc(href)}">${label}</a>`;
+    })
+    .join(" · ");
+  return `<div class="small csv-export">Export CSV: ${links}</div>`;
+}
+
 export function periodLabel(period: Period): string {
   return `${period.startDate} s/d ${period.endDate} (UTC) · ${period.days} hari`;
 }
@@ -393,6 +420,7 @@ export function renderOverviewPage(
       <div class="range-controls">
         ${rangeLinks(opts.days)}
         ${rangeForm(report.period)}
+        ${renderCsvExportLinks(report.period)}
       </div>
     </div>
     ${report.hasData ? "" : `<p class="notice">Belum ada data statistik pada rentang ini. Jalankan <code>sync stats</code> terlebih dahulu.</p>`}
@@ -471,6 +499,7 @@ export function renderSitesPage(
       <div class="range-controls">
         ${rangeLinks(opts.days)}
         ${rangeForm(report.period, "/sites")}
+        ${renderCsvExportLinks(report.period)}
       </div>
     </div>
     <div class="panel">
@@ -522,6 +551,7 @@ export function renderSiteDetailPage(opts: {
       <div class="range-controls">
         ${rangeLinks(opts.days, `/sites/${encodeURIComponent(opts.domain)}`)}
         ${rangeForm(report.period, `/sites/${encodeURIComponent(opts.domain)}`)}
+        ${renderCsvExportLinks(report.period, { domain: opts.domain })}
       </div>
     </div>
     ${renderKpis(report)}
@@ -667,6 +697,29 @@ export function renderStatusPage(
        <p class="empty">${token.daysLeft} hari tersisa. Perbarui setting <code>api_token_expires_at</code> setelah rotasi token.</p>`
     : `<p class="empty">Setting <code>api_token_expires_at</code> belum diatur. Jalankan <code>settings set api_token_expires_at YYYY-MM-DD</code>.</p>`;
 
+  const healthPanel =
+    snapshot.health.status === "ok"
+      ? `<p class="notice">✓ Semua pemeriksaan sehat.</p>`
+      : `<div class="panel"><ul class="issue-list">${snapshot.health.checks
+          .map(
+            (check) =>
+              `<li><span class="badge badge-${esc(check.severity)}">${esc(check.severity)}</span> ${esc(check.message)}</li>`,
+          )
+          .join("")}</ul></div>`;
+
+  const runtimePanel = snapshot.runtime
+    ? `<div class="table-wrap"><table><tbody>
+        <tr><td>Transport</td><td>${esc(snapshot.runtime.transport ?? "—")}</td></tr>
+        <tr><td>API key Adsterra</td><td>${snapshot.runtime.apiKeyConfigured === undefined ? "—" : snapshot.runtime.apiKeyConfigured ? "terkonfigurasi" : "tidak"}</td></tr>
+        <tr><td>Base URL API</td><td class="wrap-cell">${esc(snapshot.runtime.baseUrl ?? "—")}</td></tr>
+        <tr><td>Telegram</td><td>${snapshot.runtime.telegramConfigured === undefined ? "—" : snapshot.runtime.telegramConfigured ? "terkonfigurasi" : "console fallback"}</td></tr>
+        <tr><td>Quiet hours</td><td>${esc(snapshot.runtime.alertQuietHours ?? "off")}${snapshot.runtime.alertUtcOffsetMinutes !== undefined ? ` (offset ${snapshot.runtime.alertUtcOffsetMinutes} menit)` : ""}</td></tr>
+        <tr><td>Verify concurrency</td><td>${snapshot.runtime.verifyConcurrency ?? "—"}</td></tr>
+        <tr><td>Interval sync-stats</td><td>${snapshot.runtime.statsSyncIntervalMinutes !== undefined ? `${snapshot.runtime.statsSyncIntervalMinutes} menit` : "—"}</td></tr>
+        <tr><td>Worker retry delay</td><td>${snapshot.runtime.workerRetryDelayMs !== undefined ? `${Math.round(snapshot.runtime.workerRetryDelayMs / 1000)} detik` : "—"}</td></tr>
+      </tbody></table></div>`
+    : `<p class="empty">Runtime info tidak tersedia.</p>`;
+
   const body = `
     <div class="page-head">
       <div>
@@ -682,6 +735,8 @@ export function renderStatusPage(
       ${infoCard("Data Stats", snapshot.statsFreshness.latestDate ?? "—", `${fmtInt(snapshot.statsFreshness.rows)} baris · ingest ${snapshot.statsFreshness.latestIngestedAt?.slice(0, 16).replace("T", " ") ?? "—"}`)}
       ${infoCard("Target Bulanan", targetValue, targetNote)}
     </section>
+    <h2>Kesehatan Sistem <span class="badge badge-${esc(snapshot.health.status)}">${esc(snapshot.health.status)}</span></h2>
+    ${healthPanel}
     <h2>Target Revenue Bulanan</h2>
     <div class="panel">${targetPanel}</div>
     <h2>Worker Jobs</h2>
@@ -709,6 +764,8 @@ export function renderStatusPage(
         </div>
       </div>
     </div>
+    <h2>Runtime & Konfigurasi</h2>
+    <div class="panel">${runtimePanel}</div>
     <h2>Panggilan API Terbaru</h2>
     <div class="panel">
       ${
@@ -979,6 +1036,10 @@ export function renderPlacementDetailPage(opts: {
       <div class="range-controls">
         ${rangeLinks(opts.days, base)}
         ${rangeForm(report.period, base)}
+        ${renderCsvExportLinks(report.period, {
+          ...(opts.domain ? { domain: opts.domain } : {}),
+          placement: opts.placementId,
+        })}
       </div>
     </div>
     ${report.hasData ? "" : `<p class="notice">Belum ada data statistik untuk placement ini pada rentang tersebut.</p>`}

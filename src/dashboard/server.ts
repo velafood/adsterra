@@ -14,7 +14,11 @@ import {
 } from "../db/repository.js";
 import { loadAllSites } from "../site/config.js";
 import { escapeHtml } from "../site/html.js";
-import { buildReadinessRows, buildStatusSnapshot } from "./ops.js";
+import {
+  buildReadinessRows,
+  buildStatusSnapshot,
+  type DashboardRuntimeInfo,
+} from "./ops.js";
 import {
   renderAlertsPage,
   renderApiLogPage,
@@ -49,6 +53,8 @@ export interface DashboardOptions {
   registryDir?: string;
   now?: () => Date;
   auth?: DashboardAuth | null;
+  /** Non-secret runtime config shown on /status (mode, quiet hours, etc.). */
+  runtime?: DashboardRuntimeInfo | null;
 }
 
 export interface DashboardServerOptions extends DashboardOptions {
@@ -169,6 +175,7 @@ export function createDashboardHandler(
   const sitesDir = opts.sitesDir;
   const registryDir = opts.registryDir ?? "ads/registry/adsterra";
   const auth = opts.auth ?? null;
+  const runtime = opts.runtime ?? null;
 
   const send = (
     res: ServerResponse,
@@ -242,10 +249,33 @@ export function createDashboardHandler(
         return;
       }
       if (pathname === "/api/status") {
-        sendJson(200, buildStatusSnapshot(db, current));
+        sendJson(200, buildStatusSnapshot(db, current, runtime));
         return;
       }
       if (pathname.startsWith("/api/")) {
+        const parseLimit = (fallback: number, max = 1000): number => {
+          const raw = url.searchParams.get("limit");
+          if (raw === null) return fallback;
+          const value = Number(raw);
+          return Number.isInteger(value) && value >= 1 && value <= max ? value : fallback;
+        };
+        if (pathname === "/api/alerts") {
+          sendJson(200, { alerts: listAlertsSent(db, parseLimit(200)) });
+          return;
+        }
+        if (pathname === "/api/changes") {
+          sendJson(200, { changes: listInventoryChanges(db, parseLimit(200)) });
+          return;
+        }
+        if (pathname === "/api/api-log") {
+          const errorsOnly =
+            url.searchParams.get("errors") === "1" || url.searchParams.get("errors") === "true";
+          sendJson(200, {
+            errorsOnly,
+            logs: listApiCallLog(db, { limit: parseLimit(200), errorsOnly }),
+          });
+          return;
+        }
         if (pathname !== "/api/portfolio") {
           sendJson(404, { error: "Not found" });
           return;
@@ -266,6 +296,16 @@ export function createDashboardHandler(
           }
           domainId = match.id;
         }
+        let placementId: number | undefined;
+        const placementParam = url.searchParams.get("placement");
+        if (placementParam) {
+          const parsed = Number(placementParam);
+          if (!Number.isInteger(parsed) || parsed < 1) {
+            sendJson(400, { error: "Parameter placement harus bilangan bulat positif" });
+            return;
+          }
+          placementId = parsed;
+        }
         const report = buildPortfolioReport(db, {
           ...(range.startDate !== undefined
             ? { startDate: range.startDate, endDate: range.endDate }
@@ -273,7 +313,17 @@ export function createDashboardHandler(
           now: current,
           ...(sitesDir !== undefined ? { sitesDir } : {}),
           ...(domainId !== undefined ? { domainId } : {}),
+          ...(placementId !== undefined ? { placementId } : {}),
         });
+        if (
+          placementId !== undefined &&
+          !listPlacementsBasic(db).some((placement) => placement.id === placementId) &&
+          !report.hasData &&
+          report.placements.length === 0
+        ) {
+          sendJson(404, { error: `Placement tidak ditemukan: ${placementId}` });
+          return;
+        }
         sendJson(200, report);
         return;
       }
@@ -450,7 +500,7 @@ export function createDashboardHandler(
       }
 
       if (pathname === "/status") {
-        const snapshot = buildStatusSnapshot(db, current);
+        const snapshot = buildStatusSnapshot(db, current, runtime);
         sendHtml(200, renderStatusPage(snapshot, { generatedAt: current.toISOString() }));
         return;
       }
@@ -472,7 +522,44 @@ export function createDashboardHandler(
           );
           return;
         }
-        const report = buildReport();
+        let exportDomainId: number | undefined;
+        const domainParam = url.searchParams.get("domain");
+        if (domainParam) {
+          const match = listDomains(db).find(
+            (domain) => domain.title.toLowerCase() === domainParam.toLowerCase(),
+          );
+          if (!match) {
+            sendHtml(
+              404,
+              renderMessagePage("404 Not Found", `Domain tidak ditemukan: ${domainParam}`),
+            );
+            return;
+          }
+          exportDomainId = match.id;
+        }
+        let exportPlacementId: number | undefined;
+        const placementParam = url.searchParams.get("placement");
+        if (placementParam) {
+          const parsed = Number(placementParam);
+          if (!Number.isInteger(parsed) || parsed < 1) {
+            rangeErrorPage("Parameter placement harus bilangan bulat positif");
+            return;
+          }
+          exportPlacementId = parsed;
+        }
+        const report = buildReport(exportDomainId, exportPlacementId);
+        if (
+          exportPlacementId !== undefined &&
+          !listPlacementsBasic(db).some((placement) => placement.id === exportPlacementId) &&
+          !report.hasData &&
+          report.placements.length === 0
+        ) {
+          sendHtml(
+            404,
+            renderMessagePage("404 Not Found", `Placement tidak ditemukan: ${exportPlacementId}`),
+          );
+          return;
+        }
         const csv = exportPortfolioCsv(report, dataset);
         send(res, req, 200, "text/csv; charset=utf-8", csv, {
           "content-disposition": `attachment; filename="adsterra-${dataset}-${report.period.startDate}_${report.period.endDate}.csv"`,

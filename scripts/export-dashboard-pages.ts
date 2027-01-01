@@ -16,6 +16,7 @@ import { parseArgs } from "node:util";
 import { EXPORT_DATASETS } from "../src/analytics/csv.js";
 import { loadConfig } from "../src/config.js";
 import { openDatabase } from "../src/db/database.js";
+import { runtimeInfoFromConfig } from "../src/dashboard/ops.js";
 import { startDashboardServer } from "../src/dashboard/server.js";
 
 const RANGES = [7, 14, 30, 90] as const;
@@ -92,7 +93,9 @@ export function rewriteDashboardLinks(html: string, rawBasePath: string): string
 
 /** Server-only GET range forms cannot submit on static hosting; strip them from snapshots. */
 export function stripDashboardForms(html: string): string {
-  return html.replace(/<form class="range-form"[\s\S]*?<\/form>/g, "");
+  return html
+    .replace(/<form class="range-form"[\s\S]*?<\/form>/g, "")
+    .replace(/<div class="small csv-export">[\s\S]*?<\/div>/g, "");
 }
 
 function injectNotice(html: string, notice: string | undefined): string {
@@ -136,6 +139,7 @@ async function main(): Promise<void> {
     port: 0,
     auth: null,
     now: () => now,
+    runtime: runtimeInfoFromConfig(config),
   });
 
   let written = 0;
@@ -215,6 +219,9 @@ async function main(): Promise<void> {
     // Static JSON/CSV artifacts (useful for integrations or downloads).
     writeText("api/health.json", (await fetchText("/api/health")).body);
     writeText("api/status.json", (await fetchText("/api/status")).body);
+    writeText("api/alerts.json", (await fetchText("/api/alerts")).body);
+    writeText("api/changes.json", (await fetchText("/api/changes")).body);
+    writeText("api/api-log.json", (await fetchText("/api/api-log")).body);
     writeText("api/portfolio.json", (await fetchText("/api/portfolio?days=14")).body);
     for (const dataset of EXPORT_DATASETS) {
       const csv = await fetchText(`/export.csv?dataset=${dataset}&days=14`);

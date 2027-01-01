@@ -91,12 +91,15 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 | `/deployments` | Riwayat verifikasi deploy (tabel `deployments`) |
 | `/alerts` | Riwayat alert terkirim (`alerts_sent`) |
 | `/changes` | Riwayat perubahan inventory (`inventory_changes`) |
-| `/status` | Operasional: status 7 job worker, lease, token expiry, ringkasan API 24 jam, freshness data, progres target revenue bulanan (`monthly_revenue_target_usd`) |
+| `/status` | Operasional: health warning (job error, sync stale, token expiry, error API 401/403, belum ada domain), runtime info non-rahasia (transport live/fixture, API key terkonfigurasi ya/tidak, Telegram, quiet hours, concurrency), status 7 job worker, lease, token expiry, ringkasan API 24 jam, freshness data, progres target revenue bulanan (`monthly_revenue_target_usd`) |
 | `/api-log` | Audit log panggilan API (`?errors=1` untuk hanya error) |
 | `/api/health` | JSON status server & jumlah baris DB |
-| `/api/status` | JSON snapshot operasional (jobs, locks, token, API summary, counts, target) |
-| `/api/portfolio?...` | JSON laporan portofolio (parameter sama dengan `/`, plus `domain=`) |
-| `/export.csv?dataset=sites|placements|countries|subids|daily&...` | Download CSV |
+| `/api/status` | JSON snapshot operasional (jobs, locks, token, API summary, counts, target, runtime, health) |
+| `/api/alerts` | JSON riwayat alert terkirim (`?limit=`) |
+| `/api/changes` | JSON riwayat perubahan inventory (`?limit=`) |
+| `/api/api-log` | JSON audit panggilan API (`?limit=&errors=1`) |
+| `/api/portfolio?...` | JSON laporan portofolio (parameter sama dengan `/`, plus `domain=` dan `placement=`) |
+| `/export.csv?dataset=sites|placements|countries|subids|daily&...` | Download CSV; mendukung filter `domain=` dan `placement=` |
 
 Keamanan: read-only (hanya GET/HEAD), bind default `127.0.0.1`, security headers + CSP tanpa JS, opsional **Basic Auth** via `DASHBOARD_USER`/`DASHBOARD_PASSWORD` (flag `--no-auth` untuk menonaktifkan). Untuk akses publik gunakan reverse proxy (Nginx/Caddy) + HTTPS.
 

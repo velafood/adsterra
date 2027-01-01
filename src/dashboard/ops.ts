@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { AppConfig } from "../config.js";
 import { getTokenExpiryStatus, type TokenExpiryStatus } from "../alerts/engine.js";
 import {
   countRows,
@@ -60,6 +61,32 @@ export interface RevenueTargetStatus {
   remainingUsd: number | null;
 }
 
+/** Non-secret runtime configuration exposed read-only by the dashboard. */
+export interface DashboardRuntimeInfo {
+  transport?: "live" | "fixture";
+  baseUrl?: string;
+  apiKeyConfigured?: boolean;
+  telegramConfigured?: boolean;
+  alertQuietHours?: string | null;
+  alertUtcOffsetMinutes?: number;
+  verifyConcurrency?: number;
+  statsSyncIntervalMinutes?: number;
+  workerRetryDelayMs?: number;
+}
+
+export type HealthSeverity = "ok" | "warning" | "critical";
+
+export interface HealthCheck {
+  key: string;
+  severity: Exclude<HealthSeverity, "ok">;
+  message: string;
+}
+
+export interface HealthSummary {
+  status: HealthSeverity;
+  checks: HealthCheck[];
+}
+
 export interface OperationsStatusSnapshot {
   generatedAt: string;
   jobs: JobStatusRow[];
@@ -83,6 +110,22 @@ export interface OperationsStatusSnapshot {
     adCodeRegistry: number;
   };
   revenueTarget: RevenueTargetStatus;
+  runtime: DashboardRuntimeInfo | null;
+  health: HealthSummary;
+}
+
+export function runtimeInfoFromConfig(config: AppConfig): DashboardRuntimeInfo {
+  return {
+    transport: config.transport,
+    baseUrl: config.baseUrl,
+    apiKeyConfigured: Boolean(config.apiKey),
+    telegramConfigured: Boolean(config.telegramBotToken && config.telegramChatId),
+    alertQuietHours: config.alertQuietHours ?? null,
+    alertUtcOffsetMinutes: config.alertUtcOffsetMinutes,
+    verifyConcurrency: config.verifyConcurrency,
+    statsSyncIntervalMinutes: config.statsSyncIntervalMinutes,
+    workerRetryDelayMs: config.workerRetryDelayMs,
+  };
 }
 
 function mergeJobRuns(rows: JobRunRow[]): JobStatusRow[] {
@@ -114,10 +157,123 @@ function parseRevenueTarget(raw: string | undefined): number | null {
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
+function buildHealthSummary(input: {
+  now: Date;
+  jobs: JobStatusRow[];
+  tokenExpiry: TokenExpiryStatus | null;
+  apiSummary: ApiCallSummary;
+  counts: OperationsStatusSnapshot["counts"];
+  runtime: DashboardRuntimeInfo | null;
+}): HealthSummary {
+  const { now, jobs, tokenExpiry, apiSummary, counts, runtime } = input;
+  const checks: HealthCheck[] = [];
+
+  const failedJobs = jobs.filter((job) => job.lastStatus === "error");
+  if (failedJobs.length > 0) {
+    checks.push({
+      key: "job_error",
+      severity: "critical",
+      message: `Job worker gagal: ${failedJobs.map((job) => job.jobName).join(", ")}.`,
+    });
+  }
+
+  const syncJob = jobs.find((job) => job.jobName === "sync-stats");
+  if (syncJob?.lastStatus !== "error") {
+    const intervalMinutes = runtime?.statsSyncIntervalMinutes ?? 30;
+    const staleThresholdMinutes = Math.max(90, intervalMinutes * 3);
+    if (!syncJob || syncJob.lastStatus === "never" || !syncJob.lastRunAt) {
+      checks.push({
+        key: "sync_never",
+        severity: "warning",
+        message: "Job sync-stats belum pernah berjalan.",
+      });
+    } else {
+      const ageMinutes = (now.getTime() - Date.parse(syncJob.lastRunAt)) / 60_000;
+      if (Number.isFinite(ageMinutes) && ageMinutes > staleThresholdMinutes) {
+        checks.push({
+          key: "sync_stale",
+          severity: "warning",
+          message: `Sync stats terakhir ${Math.round(ageMinutes)} menit lalu (ambang ${staleThresholdMinutes} menit).`,
+        });
+      }
+    }
+  }
+
+  if (!tokenExpiry) {
+    checks.push({
+      key: "token_unset",
+      severity: "warning",
+      message: "Setting api_token_expires_at belum diatur.",
+    });
+  } else if (tokenExpiry.level === "expired" || tokenExpiry.level === "critical") {
+    checks.push({
+      key: "token_expiry",
+      severity: "critical",
+      message:
+        tokenExpiry.level === "expired"
+          ? `Token API sudah kedaluwarsa sejak ${tokenExpiry.expiresOn}.`
+          : `Token API kedaluwarsa dalam ${tokenExpiry.daysLeft} hari (${tokenExpiry.expiresOn}).`,
+    });
+  } else if (tokenExpiry.level === "warning") {
+    checks.push({
+      key: "token_expiry",
+      severity: "warning",
+      message: `Token API akan kedaluwarsa dalam ${tokenExpiry.daysLeft} hari (${tokenExpiry.expiresOn}).`,
+    });
+  }
+
+  const authErrors = apiSummary.statusCounts.filter(
+    (entry) => entry.status === 401 || entry.status === 403,
+  );
+  if (authErrors.length > 0) {
+    checks.push({
+      key: "api_auth_error",
+      severity: "critical",
+      message: `Panggilan API ditolak dalam 24 jam terakhir: ${authErrors
+        .map((entry) => `HTTP ${entry.status} x${entry.count}`)
+        .join(", ")}.`,
+    });
+  } else if (apiSummary.errors > 0) {
+    checks.push({
+      key: "api_errors",
+      severity: "warning",
+      message: `${apiSummary.errors} panggilan API gagal dalam 24 jam terakhir.`,
+    });
+  }
+
+  if (counts.domains === 0) {
+    checks.push({
+      key: "no_domains",
+      severity: "warning",
+      message:
+        "Belum ada domain tersinkron dari Adsterra (akun mungkin belum punya domain approved).",
+    });
+  }
+
+  if (
+    runtime?.transport === "live" &&
+    runtime.apiKeyConfigured === false
+  ) {
+    checks.push({
+      key: "api_key_missing",
+      severity: "critical",
+      message: "Mode live tetapi ADSTERRA_API_KEY tidak terkonfigurasi.",
+    });
+  }
+
+  const status: HealthSeverity = checks.some((check) => check.severity === "critical")
+    ? "critical"
+    : checks.some((check) => check.severity === "warning")
+      ? "warning"
+      : "ok";
+  return { status, checks };
+}
+
 /** Read-only operational snapshot used by `/status` and `/api/status`. */
 export function buildStatusSnapshot(
   db: DatabaseSync,
   now: Date = new Date(),
+  runtime: DashboardRuntimeInfo | null = null,
 ): OperationsStatusSnapshot {
   const jobs = mergeJobRuns(listJobRuns(db));
   const jobSummary = {
@@ -130,29 +286,40 @@ export function buildStatusSnapshot(
   const monthStart = `${todayUtc(now).slice(0, 7)}-01`;
   const target = parseRevenueTarget(getKv(db, MONTHLY_REVENUE_TARGET_KV_KEY));
   const mtdRevenue = getRangeTotals(db, monthStart, todayUtc(now)).revenue;
+  const tokenExpiry = getTokenExpiryStatus(db, now);
+  const apiSummary24h = getApiCallSummary(db, since24h);
+  const counts = {
+    domains: countRows(db, "domains"),
+    placements: countRows(db, "placements"),
+    smartlinks: countRows(db, "smartlinks"),
+    statsRows: countRows(db, "stats_daily"),
+    apiCalls: countRows(db, "api_call_log"),
+    alertsSent: countRows(db, "alerts_sent"),
+    inventoryChanges: countRows(db, "inventory_changes"),
+    deployments: countRows(db, "deployments"),
+    adCodeRegistry: countRows(db, "ad_code_registry"),
+  };
+  const health = buildHealthSummary({
+    now,
+    jobs,
+    tokenExpiry,
+    apiSummary: apiSummary24h,
+    counts,
+    runtime,
+  });
 
   return {
     generatedAt: now.toISOString(),
     jobs,
     jobSummary,
     locks: listJobLocks(db),
-    tokenExpiry: getTokenExpiryStatus(db, now),
-    apiSummary24h: getApiCallSummary(db, since24h),
+    tokenExpiry,
+    apiSummary24h,
     recentApiCalls: listApiCallLog(db, { limit: 10 }),
     recentAlerts: listAlertsSent(db, 5),
     recentChanges: listInventoryChanges(db, 5),
     statsFreshness: getStatsFreshness(db),
-    counts: {
-      domains: countRows(db, "domains"),
-      placements: countRows(db, "placements"),
-      smartlinks: countRows(db, "smartlinks"),
-      statsRows: countRows(db, "stats_daily"),
-      apiCalls: countRows(db, "api_call_log"),
-      alertsSent: countRows(db, "alerts_sent"),
-      inventoryChanges: countRows(db, "inventory_changes"),
-      deployments: countRows(db, "deployments"),
-      adCodeRegistry: countRows(db, "ad_code_registry"),
-    },
+    counts,
     revenueTarget: {
       configuredTargetUsd: target,
       monthStart,
@@ -160,6 +327,8 @@ export function buildStatusSnapshot(
       progressPct: target !== null ? (mtdRevenue / target) * 100 : null,
       remainingUsd: target !== null ? Math.max(0, target - mtdRevenue) : null,
     },
+    runtime,
+    health,
   };
 }
 

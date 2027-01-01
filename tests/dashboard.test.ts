@@ -330,6 +330,17 @@ describe("dashboard HTTP server", () => {
       registryDir: SAMPLE_REGISTRY_DIR,
       port: 0,
       now: () => NOW,
+      runtime: {
+        transport: "live",
+        baseUrl: "https://api3.adsterratools.com/publisher",
+        apiKeyConfigured: true,
+        telegramConfigured: true,
+        alertQuietHours: "22:00-07:00",
+        alertUtcOffsetMinutes: 420,
+        verifyConcurrency: 8,
+        statsSyncIntervalMinutes: 30,
+        workerRetryDelayMs: 300000,
+      },
     });
   });
 
@@ -424,6 +435,12 @@ describe("dashboard HTTP server", () => {
     expect(statusHtml).toContain("$124.45");
     expect(statusHtml).toContain("$500.00");
     expect(statusHtml).toContain("warning");
+    expect(statusHtml).toContain("Kesehatan Sistem");
+    expect(statusHtml).toContain("Job worker gagal: verify-sites.");
+    expect(statusHtml).toContain("Runtime & Konfigurasi");
+    expect(statusHtml).toContain("terkonfigurasi");
+    expect(statusHtml).toContain("22:00-07:00");
+    expect(statusHtml).not.toContain("ADSTERRA_API_KEY=");
 
     const statusRes = await fetch(`${server.url}/api/status`);
     expect(statusRes.status).toBe(200);
@@ -434,6 +451,8 @@ describe("dashboard HTTP server", () => {
       revenueTarget: { configuredTargetUsd: number | null; monthToDateRevenue: number };
       statsFreshness: { latestDate: string | null };
       counts: { alertsSent: number; inventoryChanges: number };
+      runtime: { transport: string; apiKeyConfigured: boolean; verifyConcurrency: number };
+      health: { status: string; checks: Array<{ key: string; severity: string }> };
     };
     expect(snapshot.jobSummary).toEqual({ total: 7, ok: 1, error: 1, never: 5 });
     expect(snapshot.tokenExpiry).toMatchObject({ level: "warning", expiresOn: "2027-01-15" });
@@ -442,6 +461,19 @@ describe("dashboard HTTP server", () => {
     expect(snapshot.revenueTarget.monthToDateRevenue).toBeCloseTo(124.45, 2);
     expect(snapshot.statsFreshness.latestDate).toBe("2026-12-26");
     expect(snapshot.counts).toMatchObject({ alertsSent: 1, inventoryChanges: 1 });
+    expect(snapshot.runtime).toMatchObject({
+      transport: "live",
+      apiKeyConfigured: true,
+      verifyConcurrency: 8,
+    });
+    expect(snapshot.health.status).toBe("critical");
+    expect(snapshot.health.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: "job_error", severity: "critical" }),
+        expect.objectContaining({ key: "token_expiry", severity: "warning" }),
+        expect.objectContaining({ key: "api_errors", severity: "warning" }),
+      ]),
+    );
 
     const alertsHtml = await (await fetch(`${server.url}/alerts`)).text();
     expect(alertsHtml).toContain("Token API Adsterra akan kedaluwarsa");
@@ -457,6 +489,39 @@ describe("dashboard HTTP server", () => {
     const errorLogHtml = await (await fetch(`${server.url}/api-log?errors=1`)).text();
     expect(errorLogHtml).toContain("https://api3.example/domains.json");
     expect(errorLogHtml).not.toContain("https://api3.example/stats.json");
+
+    const alertsJson = (await (await fetch(`${server.url}/api/alerts`)).json()) as {
+      alerts: Array<{ key: string; severity: string }>;
+    };
+    expect(alertsJson.alerts).toHaveLength(1);
+    expect(alertsJson.alerts[0]).toMatchObject({
+      key: "token_expiry:2027-01-15:warning",
+      severity: "warning",
+    });
+
+    const changesJson = (await (await fetch(`${server.url}/api/changes`)).json()) as {
+      changes: Array<{ kind: string; title: string | null }>;
+    };
+    expect(changesJson.changes).toEqual([
+      expect.objectContaining({ kind: "new_domain", title: "example-tech.com" }),
+    ]);
+
+    const apiLogJson = (await (await fetch(`${server.url}/api/api-log`)).json()) as {
+      errorsOnly: boolean;
+      logs: Array<{ url: string; ok: boolean }>;
+    };
+    expect(apiLogJson.errorsOnly).toBe(false);
+    expect(apiLogJson.logs).toHaveLength(2);
+    const apiLogErrors = (await (
+      await fetch(`${server.url}/api/api-log?errors=1&limit=5`)
+    ).json()) as {
+      errorsOnly: boolean;
+      logs: Array<{ url: string; ok: boolean }>;
+    };
+    expect(apiLogErrors.errorsOnly).toBe(true);
+    expect(apiLogErrors.logs).toEqual([
+      expect.objectContaining({ url: "https://api3.example/domains.json", ok: false }),
+    ]);
   });
 
   it("serves readiness checklist, placement drill-down, and range forms", async () => {
@@ -495,6 +560,11 @@ describe("dashboard HTTP server", () => {
     expect(detailHtml).toContain(
       '<form class="range-form" method="get" action="/sites/example-tech.com">',
     );
+    expect(detailHtml).toContain("csv-export");
+    expect(detailHtml).toContain("dataset=daily&amp;start=2026-12-20&amp;end=2026-12-26");
+    expect(detailHtml).toContain("domain=example-tech.com");
+    expect(placementHtml).toContain("csv-export");
+    expect(placementHtml).toContain("placement=34895644");
   });
 
   it("serves JSON API endpoints", async () => {
@@ -525,6 +595,20 @@ describe("dashboard HTTP server", () => {
     expect(scopedBody.sites).toHaveLength(1);
     expect(scopedBody.sites[0]!.domain).toBe("example-tech.com");
     expect(scopedBody.totals.impressions).toBeLessThan(body.totals.impressions);
+
+    const placementScoped = await fetch(
+      `${server.url}/api/portfolio?start=2026-12-20&end=2026-12-26&placement=34895644`,
+    );
+    expect(placementScoped.status).toBe(200);
+    const placementBody = (await placementScoped.json()) as PortfolioReport;
+    expect(placementBody.placementId).toBe(34895644);
+    expect(placementBody.placements).toHaveLength(1);
+    expect(placementBody.totals.revenue).toBeLessThan(body.totals.revenue);
+
+    const badPlacement = await fetch(`${server.url}/api/portfolio?placement=abc`);
+    expect(badPlacement.status).toBe(400);
+    const unknownPlacement = await fetch(`${server.url}/api/portfolio?placement=99999999`);
+    expect(unknownPlacement.status).toBe(404);
 
     const unknownDomain = await fetch(
       `${server.url}/api/portfolio?start=2026-12-20&end=2026-12-26&domain=nope.example`,
@@ -557,6 +641,21 @@ describe("dashboard HTTP server", () => {
 
     const badDataset = await fetch(`${server.url}/export.csv?dataset=nope`);
     expect(badDataset.status).toBe(400);
+
+    const scopedCsv = await fetch(
+      `${server.url}/export.csv?dataset=placements&start=2026-12-20&end=2026-12-26&domain=example-tech.com&placement=34895644`,
+    );
+    expect(scopedCsv.status).toBe(200);
+    const scopedCsvText = await scopedCsv.text();
+    expect(scopedCsvText).toContain("Popunder_1");
+    expect(scopedCsvText).not.toContain("Popunder_2");
+    expect(scopedCsvText).not.toContain("example-life.com");
+    const badCsvPlacement = await fetch(`${server.url}/export.csv?placement=abc`);
+    expect(badCsvPlacement.status).toBe(400);
+    const missingCsvDomain = await fetch(`${server.url}/export.csv?domain=nope.example`);
+    expect(missingCsvDomain.status).toBe(404);
+    const missingCsvPlacement = await fetch(`${server.url}/export.csv?placement=99999999`);
+    expect(missingCsvPlacement.status).toBe(404);
 
     const post = await fetch(`${server.url}/`, { method: "POST" });
     expect(post.status).toBe(405);
@@ -652,10 +751,17 @@ describe("dashboard HTTP server — empty database", () => {
         tokenExpiry: unknown;
         revenueTarget: { configuredTargetUsd: number | null };
         jobSummary: { total: number; never: number };
+        runtime: unknown;
+        health: { status: string; checks: Array<{ key: string }> };
       };
       expect(statusJson.tokenExpiry).toBeNull();
       expect(statusJson.revenueTarget.configuredTargetUsd).toBeNull();
       expect(statusJson.jobSummary).toMatchObject({ total: 7, never: 7 });
+      expect(statusJson.runtime).toBeNull();
+      expect(statusJson.health.status).toBe("warning");
+      expect(statusJson.health.checks.map((check) => check.key)).toEqual(
+        expect.arrayContaining(["sync_never", "token_unset", "no_domains"]),
+      );
     } finally {
       await server.close();
       db.close();

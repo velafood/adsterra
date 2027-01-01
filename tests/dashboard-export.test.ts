@@ -55,12 +55,13 @@ describe("scripts/export-dashboard-pages.ts link rewriting", () => {
     expect(out).toContain('href="/days/7/"');
   });
 
-  it("strips GET range forms from static snapshots", () => {
+  it("strips GET range forms and CSV export controls from static snapshots", () => {
     const html =
-      '<div>before</div><form class="range-form" method="get" action="/sites"><input name="start"></form><div>after</div>';
+      '<div>before</div><form class="range-form" method="get" action="/sites"><input name="start"></form><div class="small csv-export">Export CSV: <a href="/export.csv?dataset=daily">Harian</a></div><div>after</div>';
     const out = stripDashboardForms(html);
     expect(out).toContain("before");
     expect(out).toContain("after");
     expect(out).not.toContain("<form");
+    expect(out).not.toContain("csv-export");
   });
 });

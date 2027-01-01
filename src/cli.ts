@@ -9,6 +9,7 @@ import { createAdsterraClient } from "./adsterra/factory.js";
 import { EXPORT_DATASETS, exportPortfolioCsv, type ExportDataset } from "./analytics/csv.js";
 import { formatPortfolioReport } from "./analytics/format.js";
 import { buildPortfolioReport, resolvePortfolioDates } from "./analytics/portfolio.js";
+import { runtimeInfoFromConfig } from "./dashboard/ops.js";
 import { resolveDashboardAuth, startDashboardServer } from "./dashboard/server.js";
 import { dispatchAlerts } from "./alerts/dispatch.js";
 import {
@@ -1211,6 +1212,7 @@ async function main(): Promise<void> {
         sitesDir: config.sitesDir,
         registryDir: config.adsRegistryDir,
         auth,
+        runtime: runtimeInfoFromConfig(config),
       });
     } catch (err) {
       db.close();
