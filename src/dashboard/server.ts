@@ -5,17 +5,28 @@ import { buildPortfolioReport, resolvePortfolioDates } from "../analytics/portfo
 import {
   countRows,
   getLatestDeployment,
+  listAlertsSent,
+  listApiCallLog,
   listDeployments,
   listDomains,
+  listInventoryChanges,
+  listPlacementsBasic,
 } from "../db/repository.js";
 import { loadAllSites } from "../site/config.js";
 import { escapeHtml } from "../site/html.js";
+import { buildReadinessRows, buildStatusSnapshot } from "./ops.js";
 import {
+  renderAlertsPage,
+  renderApiLogPage,
+  renderChangesPage,
   renderDeploymentsPage,
   renderMessagePage,
   renderOverviewPage,
+  renderPlacementDetailPage,
+  renderReadinessPage,
   renderSiteDetailPage,
   renderSitesPage,
+  renderStatusPage,
   type SiteListRow,
 } from "./render.js";
 
@@ -230,6 +241,10 @@ export function createDashboardHandler(
         });
         return;
       }
+      if (pathname === "/api/status") {
+        sendJson(200, buildStatusSnapshot(db, current));
+        return;
+      }
       if (pathname.startsWith("/api/")) {
         if (pathname !== "/api/portfolio") {
           sendJson(404, { error: "Not found" });
@@ -267,13 +282,17 @@ export function createDashboardHandler(
         pathname === "/" ||
         pathname === "/sites" ||
         pathname.startsWith("/sites/") ||
+        pathname.startsWith("/placements/") ||
         pathname === "/export.csv";
       if (rangeSensitive && range.error) {
         rangeErrorPage(range.error);
         return;
       }
 
-      const buildReport = (domainId?: number): ReturnType<typeof buildPortfolioReport> =>
+      const buildReport = (
+        domainId?: number,
+        placementId?: number,
+      ): ReturnType<typeof buildPortfolioReport> =>
         buildPortfolioReport(db, {
           ...(range.startDate !== undefined
             ? { startDate: range.startDate, endDate: range.endDate }
@@ -281,6 +300,7 @@ export function createDashboardHandler(
           now: current,
           ...(sitesDir !== undefined ? { sitesDir } : {}),
           ...(domainId !== undefined ? { domainId } : {}),
+          ...(placementId !== undefined ? { placementId } : {}),
         });
       const displayDays = range.startDate !== undefined ? undefined : (range.days ?? 14);
 
@@ -355,9 +375,92 @@ export function createDashboardHandler(
         return;
       }
 
+      if (pathname.startsWith("/placements/")) {
+        const rawId = pathname.slice("/placements/".length).replace(/\/+$/, "");
+        const placementId = Number(rawId);
+        if (!Number.isInteger(placementId) || placementId < 1) {
+          sendHtml(
+            404,
+            renderMessagePage("404 Not Found", `Placement tidak ditemukan: ${escapeHtml(rawId)}`),
+          );
+          return;
+        }
+        const report = buildReport(undefined, placementId);
+        const placement = listPlacementsBasic(db).find((item) => item.id === placementId);
+        if (!placement && !report.hasData && report.placements.length === 0) {
+          sendHtml(
+            404,
+            renderMessagePage("404 Not Found", `Placement tidak ditemukan: ${placementId}`),
+          );
+          return;
+        }
+        const placementTitle =
+          placement?.title ?? report.placements[0]?.placementTitle ?? `Placement ${placementId}`;
+        const domain = report.placements[0]?.domain ?? report.sites[0]?.domain;
+        sendHtml(
+          200,
+          renderPlacementDetailPage({
+            placementId,
+            placementTitle,
+            ...(domain !== undefined && domain !== "Tidak diketahui" ? { domain } : {}),
+            report,
+            ...(displayDays !== undefined ? { days: displayDays } : {}),
+            generatedAt: current.toISOString(),
+          }),
+        );
+        return;
+      }
+
       if (pathname === "/deployments") {
         const rows = listDeployments(db, { limit: 100 });
         sendHtml(200, renderDeploymentsPage(rows, { generatedAt: current.toISOString() }));
+        return;
+      }
+
+      if (pathname === "/alerts") {
+        const rows = listAlertsSent(db, 200);
+        sendHtml(200, renderAlertsPage(rows, { generatedAt: current.toISOString() }));
+        return;
+      }
+
+      if (pathname === "/changes") {
+        const rows = listInventoryChanges(db, 200);
+        sendHtml(200, renderChangesPage(rows, { generatedAt: current.toISOString() }));
+        return;
+      }
+
+      if (pathname === "/api-log") {
+        const errorsOnly =
+          url.searchParams.get("errors") === "1" || url.searchParams.get("errors") === "true";
+        const limitRaw = url.searchParams.get("limit");
+        const parsedLimit = limitRaw === null ? 200 : Number(limitRaw);
+        const limit =
+          Number.isInteger(parsedLimit) && parsedLimit >= 1 && parsedLimit <= 1000
+            ? parsedLimit
+            : 200;
+        const rows = listApiCallLog(db, { limit, errorsOnly });
+        sendHtml(
+          200,
+          renderApiLogPage(rows, {
+            errorsOnly,
+            generatedAt: current.toISOString(),
+          }),
+        );
+        return;
+      }
+
+      if (pathname === "/status") {
+        const snapshot = buildStatusSnapshot(db, current);
+        sendHtml(200, renderStatusPage(snapshot, { generatedAt: current.toISOString() }));
+        return;
+      }
+
+      if (pathname === "/readiness") {
+        const rows = buildReadinessRows(db, sitesDir, registryDir);
+        sendHtml(
+          200,
+          renderReadinessPage(rows, { generatedAt: current.toISOString() }),
+        );
         return;
       }
 

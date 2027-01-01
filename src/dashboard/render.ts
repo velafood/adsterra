@@ -1,8 +1,19 @@
-import type { DeploymentRecord } from "../db/repository.js";
-import type { PortfolioReport, DailyPoint, Period } from "../analytics/portfolio.js";
+import type {
+  AlertSentRecord,
+  ApiCallLogRow,
+  DeploymentRecord,
+  InventoryChangeRow,
+} from "../db/repository.js";
+import {
+  forecastRevenue,
+  type PortfolioReport,
+  type DailyPoint,
+  type Period,
+} from "../analytics/portfolio.js";
 import type { Recommendation, RecommendationPriority } from "../analytics/recommendations.js";
 import { pctChange } from "../report/daily.js";
 import { escapeHtml as esc } from "../site/html.js";
+import type { OperationsStatusSnapshot, SiteReadinessRow } from "./ops.js";
 
 const DASHBOARD_CSS = `
 :root { color-scheme: light dark; --bg:#f6f8fb; --card:#ffffff; --fg:#17202a; --muted:#5b6774; --border:#e1e7ee; --accent:#0f6fff; --good:#0a8a4a; --bad:#d23c3c; --warn:#b26a00; --chip:#eef3f9; }
@@ -55,9 +66,34 @@ tr:last-child td { border-bottom:none; }
 .notice { background:var(--chip); padding:.7rem .9rem; border-radius:8px; }
 .footer { color:var(--muted); font-size:.8rem; margin:2rem 0 1rem; text-align:center; }
 .change-good { color:var(--good); } .change-bad { color:var(--bad); } .change-flat { color:var(--muted); }
+.range-controls { display:flex; flex-direction:column; align-items:flex-end; gap:.4rem; }
+.range-form { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; font-size:.85rem; color:var(--muted); }
+.range-form label { display:flex; align-items:center; gap:.25rem; }
+.range-form input[type="date"] { background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:.2rem .4rem; font:inherit; }
+.range-form button { background:var(--accent); color:#fff; border:1px solid var(--accent); border-radius:6px; padding:.22rem .65rem; font:inherit; cursor:pointer; }
+.badge-ok, .badge-ready, .badge-success { color:var(--good); }
+.badge-missing, .badge-invalid, .badge-unset, .badge-error, .badge-expired { color:var(--bad); }
+.badge-never { color:var(--muted); }
+.checks { list-style:none; padding:0; margin:.45rem 0; display:flex; flex-wrap:wrap; gap:.3rem; }
+.check { font-size:.75rem; padding:.08rem .45rem; border-radius:999px; border:1px solid var(--border); }
+.check-ok { color:var(--good); } .check-fail { color:var(--bad); } .check-na { color:var(--muted); }
+.issue-list { margin:.35rem 0; padding-left:1.1rem; font-size:.82rem; white-space:normal; }
+.issue-error { color:var(--bad); } .issue-warning { color:var(--warn); }
+.next-action { white-space:normal; max-width:360px; font-size:.85rem; }
+.wrap-cell { white-space:normal; word-break:break-word; max-width:520px; font-size:.82rem; }
+.small { font-size:.84rem; }
+.progress { height:10px; background:var(--chip); border-radius:999px; overflow:hidden; margin:.45rem 0 .25rem; }
+.progress > span { display:block; height:100%; background:var(--accent); }
 `;
 
-export type DashboardNav = "overview" | "sites" | "deployments";
+export type DashboardNav =
+  | "overview"
+  | "sites"
+  | "readiness"
+  | "deployments"
+  | "alerts"
+  | "changes"
+  | "status";
 
 export function dashboardLayout(opts: {
   title: string;
@@ -81,7 +117,11 @@ export function dashboardLayout(opts: {
     <nav>
       ${navItem("overview", "/", "Overview")}
       ${navItem("sites", "/sites", "Sites")}
+      ${navItem("readiness", "/readiness", "Readiness")}
       ${navItem("deployments", "/deployments", "Deployments")}
+      ${navItem("alerts", "/alerts", "Alerts")}
+      ${navItem("changes", "/changes", "Changes")}
+      ${navItem("status", "/status", "Status")}
     </nav>
   </header>
   <main>
@@ -102,6 +142,14 @@ export function rangeLinks(days: number | undefined, basePath = "/"): string {
     )
     .join("");
   return `<div class="range-links">Rentang: ${links}</div>`;
+}
+
+export function rangeForm(period: Period, basePath = "/"): string {
+  return `<form class="range-form" method="get" action="${esc(basePath)}">
+    <label>Dari <input type="date" name="start" value="${esc(period.startDate)}"></label>
+    <label>Sampai <input type="date" name="end" value="${esc(period.endDate)}"></label>
+    <button type="submit">Terapkan</button>
+  </form>`;
 }
 
 export function periodLabel(period: Period): string {
@@ -140,6 +188,10 @@ function kpiCard(label: string, value: string, changePct: number | null): string
       ? "— vs periode sebelumnya"
       : `${changePct > 0.05 ? "▲" : changePct < -0.05 ? "▼" : "▬"} ${Math.abs(changePct).toFixed(1)}% vs periode sebelumnya`;
   return `<div class="kpi"><div class="kpi-label">${esc(label)}</div><div class="kpi-value">${esc(value)}</div><div class="kpi-change ${cls}">${esc(change)}</div></div>`;
+}
+
+function infoCard(label: string, value: string, note: string): string {
+  return `<div class="kpi"><div class="kpi-label">${esc(label)}</div><div class="kpi-value">${esc(value)}</div><div class="kpi-change">${esc(note)}</div></div>`;
 }
 
 export function renderKpis(report: PortfolioReport): string {
@@ -256,7 +308,7 @@ export function renderPlacementTable(
   const rows = placements
     .map(
       (placement) => `<tr>
-        <td>${esc(placement.placementTitle)}</td>
+        <td><a href="/placements/${encodeURIComponent(String(placement.placementId))}">${esc(placement.placementTitle)}</a></td>
         ${showDomain ? `<td>${esc(placement.domain)}</td>` : ""}
         <td>${esc(placement.slot ?? "-")}</td>
         <td class="num">${fmtUsd(placement.revenue)}</td>
@@ -316,6 +368,18 @@ export function renderSubIdTable(subIds: PortfolioReport["subIds"]): string {
   </table></div>`;
 }
 
+export function renderForecastPanel(report: PortfolioReport): string {
+  const forecast = forecastRevenue(report.daily, 7);
+  if (!report.hasData || forecast.avgDailyRevenue <= 0) {
+    return `<h2>Proyeksi 7 Hari</h2><div class="panel"><p class="empty">Belum ada data untuk proyeksi.</p></div>`;
+  }
+  return `<h2>Proyeksi 7 Hari</h2>
+    <div class="panel">
+      <p class="small">Rata-rata revenue harian ${forecast.basisDays} hari terakhir: <strong>${fmtUsd(forecast.avgDailyRevenue)}</strong> · proyeksi ${forecast.horizonDays} hari ke depan: <strong>${fmtUsd(forecast.projectedRevenue)}</strong></p>
+      <p class="empty">Moving average sederhana dari data rentang ini; bukan jaminan.</p>
+    </div>`;
+}
+
 export function renderOverviewPage(
   report: PortfolioReport,
   opts: { days?: number; generatedAt?: string } = {},
@@ -326,13 +390,17 @@ export function renderOverviewPage(
         <h1>Portfolio Overview</h1>
         <div class="period">${esc(periodLabel(report.period))} · pembanding: ${esc(report.previousPeriod.startDate)} s/d ${esc(report.previousPeriod.endDate)}</div>
       </div>
-      ${rangeLinks(opts.days)}
+      <div class="range-controls">
+        ${rangeLinks(opts.days)}
+        ${rangeForm(report.period)}
+      </div>
     </div>
     ${report.hasData ? "" : `<p class="notice">Belum ada data statistik pada rentang ini. Jalankan <code>sync stats</code> terlebih dahulu.</p>`}
     ${renderKpis(report)}
     <div class="panel">
       ${renderTrendChart(report.daily)}
     </div>
+    ${renderForecastPanel(report)}
     <h2>Rekomendasi Optimasi</h2>
     <div class="panel">${renderRecommendations(report.recommendations)}</div>
     <h2>Situs</h2>
@@ -400,7 +468,10 @@ export function renderSitesPage(
         <h1>Sites</h1>
         <div class="period">${esc(periodLabel(report.period))} · semua situs di akun + folder <code>sites/</code></div>
       </div>
-      ${rangeLinks(opts.days)}
+      <div class="range-controls">
+        ${rangeLinks(opts.days)}
+        ${rangeForm(report.period, "/sites")}
+      </div>
     </div>
     <div class="panel">
       ${
@@ -448,7 +519,10 @@ export function renderSiteDetailPage(opts: {
         <h1>${esc(opts.domain)} ${statusBadge(opts.siteStatus ?? report.sites[0]?.siteStatus, "-")}</h1>
         <div class="period">${esc(periodLabel(report.period))} · pembanding: ${esc(report.previousPeriod.startDate)} s/d ${esc(report.previousPeriod.endDate)}</div>
       </div>
-      ${rangeLinks(opts.days, `/sites/${encodeURIComponent(opts.domain)}`)}
+      <div class="range-controls">
+        ${rangeLinks(opts.days, `/sites/${encodeURIComponent(opts.domain)}`)}
+        ${rangeForm(report.period, `/sites/${encodeURIComponent(opts.domain)}`)}
+      </div>
     </div>
     ${renderKpis(report)}
     <div class="panel">${renderTrendChart(report.daily)}</div>
@@ -511,6 +585,422 @@ export function renderDeploymentsPage(
   return dashboardLayout({
     title: "Deployments",
     active: "deployments",
+    body,
+    ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+  });
+}
+
+function timestampShort(value: string | null | undefined): string {
+  if (!value) return "—";
+  return esc(value.slice(0, 19).replace("T", " "));
+}
+
+export function renderStatusPage(
+  snapshot: OperationsStatusSnapshot,
+  opts: { generatedAt?: string } = {},
+): string {
+  const syncJob = snapshot.jobs.find((job) => job.jobName === "sync-stats");
+  const token = snapshot.tokenExpiry;
+  const api = snapshot.apiSummary24h;
+  const target = snapshot.revenueTarget;
+  const targetValue =
+    target.configuredTargetUsd !== null
+      ? `${fmtUsd(target.monthToDateRevenue)} / ${fmtUsd(target.configuredTargetUsd)}`
+      : "belum diatur";
+  const targetNote =
+    target.progressPct !== null
+      ? `${target.progressPct.toFixed(1)}% bulan ini (sejak ${target.monthStart})`
+      : `MTD ${fmtUsd(target.monthToDateRevenue)} · atur via settings monthly_revenue_target_usd`;
+
+  const jobRows = snapshot.jobs
+    .map(
+      (job) => `<tr>
+        <td><code>${esc(job.jobName)}</code></td>
+        <td>${statusBadge(job.lastStatus, "never")}</td>
+        <td>${job.lastRunAt ? timestampShort(job.lastRunAt) : `<span class="empty">—</span>`}</td>
+        <td class="num">${job.lastDurationMs !== null ? `${fmtInt(job.lastDurationMs)} ms` : "—"}</td>
+        <td class="wrap-cell">${job.lastError ? esc(job.lastError) : "-"}</td>
+      </tr>`,
+    )
+    .join("");
+
+  const lockRows = snapshot.locks
+    .map(
+      (lock) => `<tr>
+        <td><code>${esc(lock.jobName)}</code></td>
+        <td class="wrap-cell">${esc(lock.owner)}</td>
+        <td>${timestampShort(lock.acquiredAt)}</td>
+        <td>${timestampShort(lock.expiresAt)}</td>
+      </tr>`,
+    )
+    .join("");
+
+  const statusCounts =
+    api.statusCounts.length > 0
+      ? api.statusCounts
+          .map((entry) => `<span class="badge">HTTP ${entry.status}: ${entry.count}</span>`)
+          .join(" ")
+      : `<span class="empty">Belum ada panggilan API dalam 24 jam terakhir.</span>`;
+
+  const recentApiRows = snapshot.recentApiCalls
+    .map(
+      (call) => `<tr>
+        <td>${timestampShort(call.calledAt)}</td>
+        <td>${esc(call.method)}</td>
+        <td>${call.status}</td>
+        <td>${call.ok ? statusBadge("ok") : statusBadge("error")}</td>
+        <td class="num">${fmtInt(call.durationMs)} ms</td>
+        <td class="wrap-cell">${esc(call.url)}</td>
+      </tr>`,
+    )
+    .join("");
+
+  const targetPanel =
+    target.configuredTargetUsd === null
+      ? `<p class="empty">Belum ada target revenue bulanan. Set dengan <code>npx tsx src/cli.ts settings set monthly_revenue_target_usd 500</code>.</p>`
+      : `<p class="small"><strong>${fmtUsd(target.monthToDateRevenue)}</strong> dari <strong>${fmtUsd(target.configuredTargetUsd)}</strong> (${(target.progressPct ?? 0).toFixed(1)}%) · sisa ${fmtUsd(target.remainingUsd ?? 0)}</p>
+        <div class="progress"><span style="width:${Math.max(0, Math.min(100, target.progressPct ?? 0)).toFixed(1)}%"></span></div>
+        <p class="empty">Bulan berjalan UTC mulai ${esc(target.monthStart)}.</p>`;
+
+  const tokenPanel = token
+    ? `<p class="small">Expires on <strong>${esc(token.expiresOn)}</strong> (${esc(token.raw)}) · <span class="badge badge-${esc(token.level)}">${esc(token.level)}</span></p>
+       <p class="empty">${token.daysLeft} hari tersisa. Perbarui setting <code>api_token_expires_at</code> setelah rotasi token.</p>`
+    : `<p class="empty">Setting <code>api_token_expires_at</code> belum diatur. Jalankan <code>settings set api_token_expires_at YYYY-MM-DD</code>.</p>`;
+
+  const body = `
+    <div class="page-head">
+      <div>
+        <h1>Status & Operasional</h1>
+        <div class="period">Kesehatan worker, sync, token API, dan audit panggilan Adsterra (UTC).</div>
+      </div>
+    </div>
+    <section class="kpis" aria-label="Ringkasan operasional">
+      ${infoCard("Worker Jobs", `${snapshot.jobSummary.ok}/${snapshot.jobSummary.total} ok`, `${snapshot.jobSummary.error} error · ${snapshot.jobSummary.never} belum jalan`)}
+      ${infoCard("Sync Stats Terakhir", syncJob?.lastRunAt ? syncJob.lastRunAt.slice(0, 16).replace("T", " ") : "—", syncJob ? `status ${syncJob.lastStatus}` : "belum ada job run")}
+      ${infoCard("Token API", token ? `${token.daysLeft} hari` : "belum diatur", token ? `${token.expiresOn} · ${token.level}` : "setting api_token_expires_at belum ada")}
+      ${infoCard("API 24 Jam", `${fmtInt(api.total)} req`, `${api.errors} error · ${api.cached} cache · avg ${api.avgDurationMs.toFixed(1)} ms`)}
+      ${infoCard("Data Stats", snapshot.statsFreshness.latestDate ?? "—", `${fmtInt(snapshot.statsFreshness.rows)} baris · ingest ${snapshot.statsFreshness.latestIngestedAt?.slice(0, 16).replace("T", " ") ?? "—"}`)}
+      ${infoCard("Target Bulanan", targetValue, targetNote)}
+    </section>
+    <h2>Target Revenue Bulanan</h2>
+    <div class="panel">${targetPanel}</div>
+    <h2>Worker Jobs</h2>
+    <div class="panel">
+      ${
+        snapshot.jobs.length === 0
+          ? `<p class="empty">Belum ada riwayat job worker.</p>`
+          : `<div class="table-wrap"><table>
+              <thead><tr><th>Job</th><th>Status</th><th>Terakhir (UTC)</th><th class="num">Durasi</th><th>Error terakhir</th></tr></thead>
+              <tbody>${jobRows}</tbody>
+            </table></div>`
+      }
+    </div>
+    <div class="grid-2">
+      <div>
+        <h2>Token API Adsterra</h2>
+        <div class="panel">${tokenPanel}</div>
+      </div>
+      <div>
+        <h2>Ringkasan API (24 Jam)</h2>
+        <div class="panel">
+          <p class="small"><strong>${fmtInt(api.total)}</strong> request · ${fmtInt(api.ok)} ok · ${fmtInt(api.errors)} error · ${fmtInt(api.cached)} dari cache · rata-rata ${api.avgDurationMs.toFixed(1)} ms</p>
+          <p>${statusCounts}</p>
+          <p><a href="/api-log">Lihat API call log →</a></p>
+        </div>
+      </div>
+    </div>
+    <h2>Panggilan API Terbaru</h2>
+    <div class="panel">
+      ${
+        snapshot.recentApiCalls.length === 0
+          ? `<p class="empty">Belum ada panggilan API tercatat.</p>`
+          : `<div class="table-wrap"><table>
+              <thead><tr><th>Waktu (UTC)</th><th>Method</th><th>Status</th><th>Hasil</th><th class="num">Durasi</th><th>URL</th></tr></thead>
+              <tbody>${recentApiRows}</tbody>
+            </table></div>`
+      }
+    </div>
+    <div class="grid-2">
+      <div>
+        <h2>Job Locks</h2>
+        <div class="panel">
+          ${
+            snapshot.locks.length === 0
+              ? `<p class="empty">Tidak ada lease job yang tersimpan.</p>`
+              : `<div class="table-wrap"><table>
+                  <thead><tr><th>Job</th><th>Owner</th><th>Diambil (UTC)</th><th>Kedaluwarsa (UTC)</th></tr></thead>
+                  <tbody>${lockRows}</tbody>
+                </table></div>`
+          }
+        </div>
+      </div>
+      <div>
+        <h2>Data & Aktivitas</h2>
+        <div class="panel">
+          <div class="table-wrap"><table>
+            <tbody>
+              <tr><td>Domains</td><td class="num">${fmtInt(snapshot.counts.domains)}</td></tr>
+              <tr><td>Placements</td><td class="num">${fmtInt(snapshot.counts.placements)}</td></tr>
+              <tr><td>SmartLinks</td><td class="num">${fmtInt(snapshot.counts.smartlinks)}</td></tr>
+              <tr><td>Stats rows</td><td class="num">${fmtInt(snapshot.counts.statsRows)}</td></tr>
+              <tr><td>API calls</td><td class="num">${fmtInt(snapshot.counts.apiCalls)}</td></tr>
+              <tr><td>Alerts sent</td><td class="num">${fmtInt(snapshot.counts.alertsSent)}</td></tr>
+              <tr><td>Inventory changes</td><td class="num">${fmtInt(snapshot.counts.inventoryChanges)}</td></tr>
+              <tr><td>Deployments</td><td class="num">${fmtInt(snapshot.counts.deployments)}</td></tr>
+              <tr><td>Ad code registry</td><td class="num">${fmtInt(snapshot.counts.adCodeRegistry)}</td></tr>
+            </tbody>
+          </table></div>
+          <p class="small"><a href="/alerts">Alerts</a> · <a href="/changes">Inventory changes</a> · <a href="/deployments">Deployments</a></p>
+        </div>
+      </div>
+    </div>
+  `;
+  return dashboardLayout({
+    title: "Status & Operasional",
+    active: "status",
+    body,
+    ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+  });
+}
+
+export function renderAlertsPage(
+  alerts: AlertSentRecord[],
+  opts: { generatedAt?: string } = {},
+): string {
+  const rows = alerts
+    .map(
+      (alert) => `<tr>
+        <td>${timestampShort(alert.sentAt)}</td>
+        <td>${statusBadge(alert.severity, "info")}</td>
+        <td><code>${esc(alert.key)}</code></td>
+        <td class="wrap-cell">${esc(alert.message)}</td>
+      </tr>`,
+    )
+    .join("");
+  const body = `
+    <h1>Alerts</h1>
+    <p class="period">Riwayat alert yang sudah dikirim/didedupe di tabel <code>alerts_sent</code>, terbaru di atas.</p>
+    <div class="panel">
+      ${
+        alerts.length === 0
+          ? `<p class="empty">Belum ada alert terkirim.</p>`
+          : `<div class="table-wrap"><table>
+              <thead><tr><th>Waktu (UTC)</th><th>Severity</th><th>Key</th><th>Pesan</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table></div>`
+      }
+    </div>
+  `;
+  return dashboardLayout({
+    title: "Alerts",
+    active: "alerts",
+    body,
+    ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+  });
+}
+
+export function renderChangesPage(
+  changes: InventoryChangeRow[],
+  opts: { generatedAt?: string } = {},
+): string {
+  const rows = changes
+    .map(
+      (change) => `<tr>
+        <td>${timestampShort(change.detectedAt)}</td>
+        <td><span class="badge">${esc(change.kind)}</span></td>
+        <td class="num">${change.entityId}</td>
+        <td>${esc(change.title ?? "-")}</td>
+        <td class="wrap-cell">${change.details ? esc(change.details) : "-"}</td>
+      </tr>`,
+    )
+    .join("");
+  const body = `
+    <h1>Inventory Changes</h1>
+    <p class="period">Riwayat perubahan domain, placement, dan SmartLink dari <code>inventory_changes</code>.</p>
+    <div class="panel">
+      ${
+        changes.length === 0
+          ? `<p class="empty">Belum ada perubahan inventory tercatat.</p>`
+          : `<div class="table-wrap"><table>
+              <thead><tr><th>Waktu (UTC)</th><th>Kind</th><th class="num">Entity ID</th><th>Judul</th><th>Detail</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table></div>`
+      }
+    </div>
+  `;
+  return dashboardLayout({
+    title: "Inventory Changes",
+    active: "changes",
+    body,
+    ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+  });
+}
+
+export function renderApiLogPage(
+  logs: ApiCallLogRow[],
+  opts: { errorsOnly?: boolean; generatedAt?: string } = {},
+): string {
+  const rows = logs
+    .map(
+      (call) => `<tr>
+        <td>${timestampShort(call.calledAt)}</td>
+        <td>${esc(call.method)}</td>
+        <td>${call.status}</td>
+        <td>${call.ok ? statusBadge("ok") : statusBadge("error")}</td>
+        <td>${call.fromCache ? "ya" : "tidak"}</td>
+        <td class="num">${call.attempt}</td>
+        <td class="num">${fmtInt(call.durationMs)} ms</td>
+        <td class="wrap-cell">${esc(call.url)}</td>
+      </tr>`,
+    )
+    .join("");
+  const body = `
+    <div class="page-head">
+      <div>
+        <h1>API Call Log</h1>
+        <div class="period">Audit panggilan Publisher API v3 (<code>api_call_log</code>), terbaru di atas.</div>
+      </div>
+      <div class="range-links">Filter:
+        <a class="${opts.errorsOnly ? "" : "active"}" href="/api-log">Semua</a>
+        <a class="${opts.errorsOnly ? "active" : ""}" href="/api-log?errors=1">Hanya error</a>
+      </div>
+    </div>
+    <div class="panel">
+      ${
+        logs.length === 0
+          ? `<p class="empty">${opts.errorsOnly ? "Tidak ada panggilan API yang gagal." : "Belum ada panggilan API tercatat."}</p>`
+          : `<div class="table-wrap"><table>
+              <thead><tr><th>Waktu (UTC)</th><th>Method</th><th>Status</th><th>Hasil</th><th>Cache</th><th class="num">Attempt</th><th class="num">Durasi</th><th>URL</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table></div>`
+      }
+    </div>
+  `;
+  return dashboardLayout({
+    title: "API Call Log",
+    active: "status",
+    body,
+    ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+  });
+}
+
+export function renderReadinessPage(
+  rows: SiteReadinessRow[],
+  opts: { generatedAt?: string } = {},
+): string {
+  const counts = {
+    total: rows.length,
+    active: rows.filter((row) => row.status === "active").length,
+    pending: rows.filter((row) => row.status === "pending_approval").length,
+    paused: rows.filter((row) => row.status === "paused").length,
+  };
+  const cards = rows
+    .map((row) => {
+      const checks = row.checks
+        .map((check) => {
+          const icon = check.ok === null ? "—" : check.ok ? "✓" : "✗";
+          const cls = check.ok === null ? "check-na" : check.ok ? "check-ok" : "check-fail";
+          return `<li class="check ${cls}">${icon} ${esc(check.label)}: ${esc(check.detail)}</li>`;
+        })
+        .join("");
+      const slotLine =
+        row.enabledSlots.length > 0
+          ? `<p class="small">Slot: ${row.enabledSlots
+              .map(
+                (slot) =>
+                  `${esc(slot.slot)}${slot.placementId !== null ? `=${slot.placementId}` : ""} (${esc(slot.snippet)})`,
+              )
+              .join(" · ")}</p>`
+          : `<p class="small empty">Belum ada slot enabled.</p>`;
+      const issueItems = [...row.errors, ...row.warnings]
+        .map((issue) => `<li class="issue-${issue.severity}">[${issue.severity}] ${esc(issue.message)}</li>`)
+        .join("");
+      return `<div class="panel">
+        <div class="rec-head">
+          <strong><a href="/sites/${encodeURIComponent(row.domain)}">${esc(row.domain)}</a></strong>
+          ${statusBadge(row.status, "invalid")}
+          ${row.knownInAccount ? `<span class="badge badge-active">terlihat di akun Adsterra</span>` : ""}
+          <span class="empty small">folder ${esc(row.dirName)} · domainId ${row.domainId ?? "—"}</span>
+        </div>
+        <ul class="checks">${checks}</ul>
+        ${slotLine}
+        ${issueItems ? `<ul class="issue-list">${issueItems}</ul>` : ""}
+        <p class="small"><strong>Langkah berikutnya:</strong> ${esc(row.nextAction)}</p>
+      </div>`;
+    })
+    .join("");
+  const body = `
+    <div class="page-head">
+      <div>
+        <h1>Kesiapan Situs</h1>
+        <div class="period">Action center dari <code>sites/</code>: checklist config, placement/snippet, konten, deploy, dan verifikasi.</div>
+      </div>
+    </div>
+    <section class="kpis" aria-label="Ringkasan situs">
+      ${infoCard("Total Situs", String(counts.total), "folder di sites/")}
+      ${infoCard("Active", String(counts.active), "iklan di-inject saat build")}
+      ${infoCard("Pending Approval", String(counts.pending), "menunggu approval Adsterra")}
+      ${infoCard("Paused", String(counts.paused), "nol kode iklan")}
+    </section>
+    ${
+      rows.length === 0
+        ? `<div class="panel"><p class="empty">Belum ada folder situs di <code>sites/</code>. Buat <code>sites/&lt;domain&gt;/site.config.json</code> dan artikel di <code>content/posts/</code>.</p></div>`
+        : cards
+    }
+  `;
+  return dashboardLayout({
+    title: "Kesiapan Situs",
+    active: "readiness",
+    body,
+    ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
+  });
+}
+
+export function renderPlacementDetailPage(opts: {
+  placementId: number;
+  placementTitle: string;
+  domain?: string;
+  report: PortfolioReport;
+  days?: number;
+  generatedAt?: string;
+}): string {
+  const { report } = opts;
+  const base = `/placements/${encodeURIComponent(String(opts.placementId))}`;
+  const domainLink = opts.domain
+    ? ` · domain <a href="/sites/${encodeURIComponent(opts.domain)}">${esc(opts.domain)}</a>`
+    : "";
+  const body = `
+    <div class="page-head">
+      <div>
+        <p class="period"><a href="/">← Overview</a></p>
+        <h1>${esc(opts.placementTitle)}</h1>
+        <div class="period">Placement #${opts.placementId}${domainLink} · ${esc(periodLabel(report.period))}</div>
+      </div>
+      <div class="range-controls">
+        ${rangeLinks(opts.days, base)}
+        ${rangeForm(report.period, base)}
+      </div>
+    </div>
+    ${report.hasData ? "" : `<p class="notice">Belum ada data statistik untuk placement ini pada rentang tersebut.</p>`}
+    ${renderKpis(report)}
+    <div class="panel">${renderTrendChart(report.daily)}</div>
+    ${renderForecastPanel(report)}
+    <h2>Rekomendasi</h2>
+    <div class="panel">${renderRecommendations(report.recommendations)}</div>
+    <div class="grid-2">
+      <div>
+        <h2>Negara</h2>
+        <div class="panel">${renderCountryTable(report.countries.slice(0, 10))}</div>
+      </div>
+      <div>
+        <h2>Placement Sub ID</h2>
+        <div class="panel">${renderSubIdTable(report.subIds.slice(0, 10))}</div>
+      </div>
+    </div>
+  `;
+  return dashboardLayout({
+    title: opts.placementTitle,
+    active: "sites",
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
   });

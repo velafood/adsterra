@@ -1,8 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
-import { buildPortfolioReport, type PortfolioReport } from "../src/analytics/portfolio.js";
+import {
+  buildPortfolioReport,
+  forecastRevenue,
+  type PortfolioReport,
+} from "../src/analytics/portfolio.js";
 import { openDatabase } from "../src/db/database.js";
-import { insertDeployment } from "../src/db/repository.js";
+import {
+  insertApiCallLog,
+  insertDeployment,
+  markAlertsSent,
+  recordInventoryChanges,
+  recordJobFailure,
+  recordJobSuccess,
+  setKv,
+} from "../src/db/repository.js";
 import {
   renderDeploymentsPage,
   renderOverviewPage,
@@ -53,6 +65,52 @@ async function seededDb(): Promise<DatabaseSync> {
     issues: ["/posts/a/:slot_missing:in-article:222"],
     details: { pages: [] },
   });
+  recordJobSuccess(db, {
+    jobName: "sync-stats",
+    runAt: "2026-12-27T09:30:00.000Z",
+    durationMs: 120,
+  });
+  recordJobFailure(db, {
+    jobName: "verify-sites",
+    error: "browser crash",
+    updatedAt: "2026-12-27T00:45:00.000Z",
+  });
+  insertApiCallLog(db, {
+    url: "https://api3.example/stats.json",
+    method: "GET",
+    status: 200,
+    attempt: 1,
+    fromCache: false,
+    durationMs: 42,
+    ok: true,
+    calledAt: "2026-12-27T09:30:00.000Z",
+  });
+  insertApiCallLog(db, {
+    url: "https://api3.example/domains.json",
+    method: "GET",
+    status: 429,
+    attempt: 2,
+    fromCache: false,
+    durationMs: 120,
+    ok: false,
+    calledAt: "2026-12-27T09:31:00.000Z",
+  });
+  markAlertsSent(
+    db,
+    [
+      {
+        key: "token_expiry:2027-01-15:warning",
+        severity: "warning",
+        message: "Token API Adsterra akan kedaluwarsa dalam 19 hari (2027-01-15).",
+      },
+    ],
+    "2026-12-27T00:20:00.000Z",
+  );
+  recordInventoryChanges(db, "2026-12-27T00:10:00.000Z", [
+    { kind: "new_domain", entityId: 11104450, title: "example-tech.com" },
+  ]);
+  setKv(db, "api_token_expires_at", "2027-01-15", "2026-12-27T00:00:00.000Z");
+  setKv(db, "monthly_revenue_target_usd", "500", "2026-12-27T00:00:00.000Z");
   return db;
 }
 
@@ -96,8 +154,31 @@ describe("dashboard render functions", () => {
     expect(html).toContain("Placement Sub ID");
     expect(html).toContain("Popunder_1");
     expect(html).toContain("article");
+    expect(html).toContain('<form class="range-form" method="get" action="/">');
+    expect(html).toContain('value="2026-12-20"');
+    expect(html).toContain("Proyeksi 7 Hari");
+    expect(html).toContain('href="/placements/34895644"');
     // No client-side JS is shipped.
     expect(html).not.toContain("<script");
+  });
+
+  it("filters a portfolio report by placement and computes moving-average forecast", () => {
+    const scoped = buildPortfolioReport(db, {
+      startDate: "2026-12-20",
+      endDate: "2026-12-26",
+      placementId: 34895644,
+    });
+    expect(scoped.placementId).toBe(34895644);
+    expect(scoped.placements).toHaveLength(1);
+    expect(scoped.placements[0]!.placementId).toBe(34895644);
+    expect(scoped.totals.revenue).toBeLessThan(report.totals.revenue);
+    expect(
+      forecastRevenue([
+        { date: "2026-12-25", impressions: 0, clicks: 0, ctr: 0, cpm: 0, revenue: 2 },
+        { date: "2026-12-26", impressions: 0, clicks: 0, ctr: 0, cpm: 0, revenue: 4 },
+      ]),
+    ).toEqual({ basisDays: 2, avgDailyRevenue: 3, horizonDays: 7, projectedRevenue: 21 });
+    expect(forecastRevenue([])).toMatchObject({ basisDays: 0, projectedRevenue: 0 });
   });
 
   it("escapes untrusted domain names in tables", () => {
@@ -332,6 +413,90 @@ describe("dashboard HTTP server", () => {
     expect(depHtml).toContain("slot_missing:in-article:222");
   });
 
+  it("serves operations status, alerts, changes, and API log pages", async () => {
+    const status = await fetch(`${server.url}/status`);
+    expect(status.status).toBe(200);
+    const statusHtml = await status.text();
+    expect(statusHtml).toContain("Status & Operasional");
+    expect(statusHtml).toContain("sync-stats");
+    expect(statusHtml).toContain("verify-sites");
+    expect(statusHtml).toContain("Token API Adsterra");
+    expect(statusHtml).toContain("$124.45");
+    expect(statusHtml).toContain("$500.00");
+    expect(statusHtml).toContain("warning");
+
+    const statusRes = await fetch(`${server.url}/api/status`);
+    expect(statusRes.status).toBe(200);
+    const snapshot = (await statusRes.json()) as {
+      jobSummary: { total: number; ok: number; error: number; never: number };
+      tokenExpiry: { level: string; expiresOn: string } | null;
+      apiSummary24h: { total: number; ok: number; errors: number; cached: number };
+      revenueTarget: { configuredTargetUsd: number | null; monthToDateRevenue: number };
+      statsFreshness: { latestDate: string | null };
+      counts: { alertsSent: number; inventoryChanges: number };
+    };
+    expect(snapshot.jobSummary).toEqual({ total: 7, ok: 1, error: 1, never: 5 });
+    expect(snapshot.tokenExpiry).toMatchObject({ level: "warning", expiresOn: "2027-01-15" });
+    expect(snapshot.apiSummary24h).toMatchObject({ total: 2, ok: 1, errors: 1, cached: 0 });
+    expect(snapshot.revenueTarget.configuredTargetUsd).toBe(500);
+    expect(snapshot.revenueTarget.monthToDateRevenue).toBeCloseTo(124.45, 2);
+    expect(snapshot.statsFreshness.latestDate).toBe("2026-12-26");
+    expect(snapshot.counts).toMatchObject({ alertsSent: 1, inventoryChanges: 1 });
+
+    const alertsHtml = await (await fetch(`${server.url}/alerts`)).text();
+    expect(alertsHtml).toContain("Token API Adsterra akan kedaluwarsa");
+    expect(alertsHtml).toContain("token_expiry:2027-01-15:warning");
+
+    const changesHtml = await (await fetch(`${server.url}/changes`)).text();
+    expect(changesHtml).toContain("new_domain");
+    expect(changesHtml).toContain("example-tech.com");
+
+    const logHtml = await (await fetch(`${server.url}/api-log`)).text();
+    expect(logHtml).toContain("https://api3.example/stats.json");
+    expect(logHtml).toContain("https://api3.example/domains.json");
+    const errorLogHtml = await (await fetch(`${server.url}/api-log?errors=1`)).text();
+    expect(errorLogHtml).toContain("https://api3.example/domains.json");
+    expect(errorLogHtml).not.toContain("https://api3.example/stats.json");
+  });
+
+  it("serves readiness checklist, placement drill-down, and range forms", async () => {
+    const readiness = await fetch(`${server.url}/readiness`);
+    expect(readiness.status).toBe(200);
+    const readinessHtml = await readiness.text();
+    expect(readinessHtml).toContain("Kesiapan Situs");
+    expect(readinessHtml).toContain("example-tech.com");
+    expect(readinessHtml).toContain("example-life.com");
+    expect(readinessHtml).toContain("Langkah berikutnya");
+    expect(readinessHtml).toContain("Daftarkan domain di dashboard Adsterra");
+
+    const placement = await fetch(
+      `${server.url}/placements/34895644?start=2026-12-20&end=2026-12-26`,
+    );
+    expect(placement.status).toBe(200);
+    const placementHtml = await placement.text();
+    expect(placementHtml).toContain("Popunder_1");
+    expect(placementHtml).toContain("Placement #34895644");
+    expect(placementHtml).toContain("Placement Sub ID");
+    expect(placementHtml).toContain(
+      '<form class="range-form" method="get" action="/placements/34895644">',
+    );
+    expect(placementHtml).not.toContain("Popunder_2");
+
+    const missingPlacement = await fetch(`${server.url}/placements/99999999`);
+    expect(missingPlacement.status).toBe(404);
+
+    const sitesHtml = await (
+      await fetch(`${server.url}/sites?start=2026-12-20&end=2026-12-26`)
+    ).text();
+    expect(sitesHtml).toContain('<form class="range-form" method="get" action="/sites">');
+    const detailHtml = await (
+      await fetch(`${server.url}/sites/example-tech.com?start=2026-12-20&end=2026-12-26`)
+    ).text();
+    expect(detailHtml).toContain(
+      '<form class="range-form" method="get" action="/sites/example-tech.com">',
+    );
+  });
+
   it("serves JSON API endpoints", async () => {
     const health = await fetch(`${server.url}/api/health`);
     expect(health.status).toBe(200);
@@ -460,11 +625,37 @@ describe("dashboard HTTP server — empty database", () => {
       expect(deployments.status).toBe(200);
       expect(await deployments.text()).toContain("Belum ada riwayat verifikasi");
 
+      const status = await fetch(`${server.url}/status`);
+      expect(status.status).toBe(200);
+      expect(await status.text()).toContain("Status & Operasional");
+      const alerts = await fetch(`${server.url}/alerts`);
+      expect(alerts.status).toBe(200);
+      expect(await alerts.text()).toContain("Belum ada alert terkirim");
+      const changes = await fetch(`${server.url}/changes`);
+      expect(changes.status).toBe(200);
+      expect(await changes.text()).toContain("Belum ada perubahan inventory");
+      const apiLog = await fetch(`${server.url}/api-log`);
+      expect(apiLog.status).toBe(200);
+      expect(await apiLog.text()).toContain("Belum ada panggilan API tercatat");
+      const readiness = await fetch(`${server.url}/readiness`);
+      expect(readiness.status).toBe(200);
+      expect(await readiness.text()).toContain("Belum ada folder situs");
+      const missingPlacement = await fetch(`${server.url}/placements/1`);
+      expect(missingPlacement.status).toBe(404);
+
       const health = (await (await fetch(`${server.url}/api/health`)).json()) as Record<
         string,
         unknown
       >;
       expect(health).toMatchObject({ ok: true, statsRows: 0, domains: 0, deployments: 0 });
+      const statusJson = (await (await fetch(`${server.url}/api/status`)).json()) as {
+        tokenExpiry: unknown;
+        revenueTarget: { configuredTargetUsd: number | null };
+        jobSummary: { total: number; never: number };
+      };
+      expect(statusJson.tokenExpiry).toBeNull();
+      expect(statusJson.revenueTarget.configuredTargetUsd).toBeNull();
+      expect(statusJson.jobSummary).toMatchObject({ total: 7, never: 7 });
     } finally {
       await server.close();
       db.close();

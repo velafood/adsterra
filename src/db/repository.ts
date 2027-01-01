@@ -234,6 +234,7 @@ export function getRangeTotals(
   startDate: string,
   finishDate: string,
   domainId?: number,
+  placementId?: number,
 ): RangeTotals {
   const params: Array<string | number> = [startDate, finishDate];
   let sql = `SELECT
@@ -245,6 +246,10 @@ export function getRangeTotals(
   if (domainId !== undefined) {
     sql += " AND domain_id = ?";
     params.push(domainId);
+  }
+  if (placementId !== undefined) {
+    sql += " AND placement_id = ?";
+    params.push(placementId);
   }
   const row = db.prepare(sql).get(...params) as
     | { impressions: number; clicks: number; revenue: number }
@@ -265,18 +270,19 @@ export function getPlacementBreakdownRange(
   startDate: string,
   finishDate: string,
   domainId?: number,
+  placementId?: number,
 ): PlacementBreakdownRow[] {
+  const clauses = ["s.sub_id = ''", "s.date BETWEEN ? AND ?"];
+  const params: Array<string | number> = [startDate, finishDate];
   if (domainId !== undefined) {
-    return queryPlacementBreakdown(
-      db,
-      "s.sub_id = '' AND s.date BETWEEN ? AND ? AND s.domain_id = ?",
-      [startDate, finishDate, domainId],
-    );
+    clauses.push("s.domain_id = ?");
+    params.push(domainId);
   }
-  return queryPlacementBreakdown(db, "s.sub_id = '' AND s.date BETWEEN ? AND ?", [
-    startDate,
-    finishDate,
-  ]);
+  if (placementId !== undefined) {
+    clauses.push("s.placement_id = ?");
+    params.push(placementId);
+  }
+  return queryPlacementBreakdown(db, clauses.join(" AND "), params);
 }
 
 function queryPlacementBreakdown(
@@ -327,12 +333,17 @@ export function getCountryBreakdownRange(
   finishDate: string,
   limit = 10,
   domainId?: number,
+  placementId?: number,
 ): CountryBreakdownRow[] {
   const params: Array<string | number> = [startDate, finishDate];
-  let domainSql = "";
+  let filterSql = "";
   if (domainId !== undefined) {
-    domainSql = " AND domain_id = ?";
+    filterSql += " AND domain_id = ?";
     params.push(domainId);
+  }
+  if (placementId !== undefined) {
+    filterSql += " AND placement_id = ?";
+    params.push(placementId);
   }
   params.push(limit);
   const rows = db
@@ -343,7 +354,7 @@ export function getCountryBreakdownRange(
          SUM(clicks) AS clicks,
          SUM(revenue) AS revenue
        FROM stats_daily
-       WHERE sub_id = '' AND country != '' AND date BETWEEN ? AND ?${domainSql}
+       WHERE sub_id = '' AND country != '' AND date BETWEEN ? AND ?${filterSql}
        GROUP BY country
        ORDER BY revenue DESC, country ASC
        LIMIT ?`,
@@ -417,12 +428,17 @@ export function getSubIdBreakdownRange(
   startDate: string,
   finishDate: string,
   domainId?: number,
+  placementId?: number,
 ): SubIdRangeRow[] {
   const params: Array<string | number> = [startDate, finishDate];
-  let domainSql = "";
+  let filterSql = "";
   if (domainId !== undefined) {
-    domainSql = " AND s.domain_id = ?";
+    filterSql += " AND s.domain_id = ?";
     params.push(domainId);
+  }
+  if (placementId !== undefined) {
+    filterSql += " AND s.placement_id = ?";
+    params.push(placementId);
   }
   const rows = db
     .prepare(
@@ -436,7 +452,7 @@ export function getSubIdBreakdownRange(
          SUM(s.revenue) AS revenue
        FROM stats_daily s
        LEFT JOIN placements p ON p.placement_id = s.placement_id
-       WHERE s.date BETWEEN ? AND ? AND s.country = '' AND s.sub_id != ''${domainSql}
+       WHERE s.date BETWEEN ? AND ? AND s.country = '' AND s.sub_id != ''${filterSql}
        GROUP BY s.sub_id, s.placement_id
        ORDER BY revenue DESC, s.placement_id ASC`,
     )
@@ -473,7 +489,14 @@ export function getDomainBreakdownRange(
   db: DatabaseSync,
   startDate: string,
   finishDate: string,
+  placementId?: number,
 ): DomainBreakdownRow[] {
+  const params: Array<string | number> = [startDate, finishDate];
+  let filterSql = "";
+  if (placementId !== undefined) {
+    filterSql = " AND s.placement_id = ?";
+    params.push(placementId);
+  }
   const rows = db
     .prepare(
       `SELECT
@@ -487,11 +510,11 @@ export function getDomainBreakdownRange(
          SUM(s.revenue) AS revenue
        FROM stats_daily s
        LEFT JOIN domains d ON d.domain_id = s.domain_id
-       WHERE s.sub_id = '' AND s.date BETWEEN ? AND ?
+       WHERE s.sub_id = '' AND s.date BETWEEN ? AND ?${filterSql}
        GROUP BY s.domain_id
        ORDER BY revenue DESC, s.domain_id ASC`,
     )
-    .all(startDate, finishDate) as Array<{
+    .all(...params) as Array<{
     domainId: number | null;
     domainTitle: string;
     impressions: number;
@@ -520,12 +543,17 @@ export function getDailySeries(
   startDate: string,
   finishDate: string,
   domainId?: number,
+  placementId?: number,
 ): DailySeriesRow[] {
   const params: Array<string | number> = [startDate, finishDate];
-  let domainSql = "";
+  let filterSql = "";
   if (domainId !== undefined) {
-    domainSql = " AND domain_id = ?";
+    filterSql += " AND domain_id = ?";
     params.push(domainId);
+  }
+  if (placementId !== undefined) {
+    filterSql += " AND placement_id = ?";
+    params.push(placementId);
   }
   const rows = db
     .prepare(
@@ -535,7 +563,7 @@ export function getDailySeries(
          SUM(clicks) AS clicks,
          SUM(revenue) AS revenue
        FROM stats_daily
-       WHERE sub_id = '' AND date BETWEEN ? AND ?${domainSql}
+       WHERE sub_id = '' AND date BETWEEN ? AND ?${filterSql}
        GROUP BY date
        ORDER BY date ASC`,
     )
@@ -559,6 +587,26 @@ export function listDomains(db: DatabaseSync): Array<{ id: number; title: string
     title: string;
   }>;
   return rows.map((row) => ({ id: Number(row.domain_id), title: row.title }));
+}
+
+export interface StatsFreshness {
+  rows: number;
+  latestDate: string | null;
+  latestIngestedAt: string | null;
+}
+
+export function getStatsFreshness(db: DatabaseSync): StatsFreshness {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS rows, MAX(date) AS latest_date, MAX(ingested_at) AS latest_ingested_at
+       FROM stats_daily`,
+    )
+    .get() as { rows: number; latest_date: string | null; latest_ingested_at: string | null };
+  return {
+    rows: Number(row.rows),
+    latestDate: row.latest_date,
+    latestIngestedAt: row.latest_ingested_at,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -612,6 +660,101 @@ export function insertApiCallLog(db: DatabaseSync, log: ApiCallLogInput): void {
   );
 }
 
+export interface ApiCallLogRow {
+  id: number;
+  url: string;
+  method: string;
+  status: number;
+  attempt: number;
+  fromCache: boolean;
+  durationMs: number;
+  ok: boolean;
+  calledAt: string;
+}
+
+export function listApiCallLog(
+  db: DatabaseSync,
+  opts: { limit?: number; errorsOnly?: boolean } = {},
+): ApiCallLogRow[] {
+  const limit = Math.max(1, Math.min(1000, Math.floor(opts.limit ?? 100)));
+  const where = opts.errorsOnly ? "WHERE ok = 0" : "";
+  const rows = db
+    .prepare(
+      `SELECT id, url, method, status, attempt, from_cache, duration_ms, ok, called_at
+       FROM api_call_log ${where}
+       ORDER BY called_at DESC, id DESC LIMIT ?`,
+    )
+    .all(limit) as Array<{
+    id: number;
+    url: string;
+    method: string;
+    status: number;
+    attempt: number;
+    from_cache: number;
+    duration_ms: number;
+    ok: number;
+    called_at: string;
+  }>;
+  return rows.map((row) => ({
+    id: Number(row.id),
+    url: row.url,
+    method: row.method,
+    status: Number(row.status),
+    attempt: Number(row.attempt),
+    fromCache: Number(row.from_cache) === 1,
+    durationMs: Number(row.duration_ms),
+    ok: Number(row.ok) === 1,
+    calledAt: row.called_at,
+  }));
+}
+
+export interface ApiCallSummary {
+  total: number;
+  ok: number;
+  errors: number;
+  cached: number;
+  avgDurationMs: number;
+  statusCounts: Array<{ status: number; count: number }>;
+  latestAt: string | null;
+}
+
+export function getApiCallSummary(db: DatabaseSync, sinceIso: string): ApiCallSummary {
+  const row = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS total,
+         COALESCE(SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END), 0) AS ok,
+         COALESCE(SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END), 0) AS errors,
+         COALESCE(SUM(CASE WHEN from_cache = 1 THEN 1 ELSE 0 END), 0) AS cached,
+         COALESCE(AVG(duration_ms), 0) AS avg_duration,
+         MAX(called_at) AS latest_at
+       FROM api_call_log WHERE called_at >= ?`,
+    )
+    .get(sinceIso) as {
+    total: number;
+    ok: number;
+    errors: number;
+    cached: number;
+    avg_duration: number;
+    latest_at: string | null;
+  };
+  const statusRows = db
+    .prepare(
+      `SELECT status, COUNT(*) AS count FROM api_call_log
+       WHERE called_at >= ? GROUP BY status ORDER BY count DESC, status ASC`,
+    )
+    .all(sinceIso) as Array<{ status: number; count: number }>;
+  return {
+    total: Number(row.total),
+    ok: Number(row.ok),
+    errors: Number(row.errors),
+    cached: Number(row.cached),
+    avgDurationMs: Number(row.avg_duration),
+    statusCounts: statusRows.map((r) => ({ status: Number(r.status), count: Number(r.count) })),
+    latestAt: row.latest_at,
+  };
+}
+
 export function pruneApiCallLog(db: DatabaseSync, olderThanIso: string): number {
   const res = db.prepare("DELETE FROM api_call_log WHERE called_at < ?").run(olderThanIso);
   return Number(res.changes);
@@ -649,17 +792,19 @@ export function recordInventoryChanges(
   }
 }
 
-export function listInventoryChanges(
-  db: DatabaseSync,
-  limit = 50,
-): Array<{
+export interface InventoryChangeRow {
   id: number;
   detectedAt: string;
   kind: string;
   entityId: number;
   title: string | null;
   details: string | null;
-}> {
+}
+
+export function listInventoryChanges(
+  db: DatabaseSync,
+  limit = 50,
+): InventoryChangeRow[] {
   const rows = db
     .prepare(
       `SELECT id, detected_at, kind, entity_id, title, details
@@ -723,6 +868,34 @@ export function markAlertsSent(
 export function pruneAlertsSent(db: DatabaseSync, olderThanIso: string): number {
   const res = db.prepare("DELETE FROM alerts_sent WHERE sent_at < ?").run(olderThanIso);
   return Number(res.changes);
+}
+
+export interface AlertSentRecord {
+  key: string;
+  sentAt: string;
+  severity: string;
+  message: string;
+}
+
+export function listAlertsSent(db: DatabaseSync, limit = 100): AlertSentRecord[] {
+  const bounded = Math.max(1, Math.min(1000, Math.floor(limit)));
+  const rows = db
+    .prepare(
+      `SELECT key, sent_at, severity, message FROM alerts_sent
+       ORDER BY sent_at DESC, key ASC LIMIT ?`,
+    )
+    .all(bounded) as Array<{
+    key: string;
+    sent_at: string;
+    severity: string;
+    message: string;
+  }>;
+  return rows.map((row) => ({
+    key: row.key,
+    sentAt: row.sent_at,
+    severity: row.severity,
+    message: row.message,
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -881,6 +1054,32 @@ export function acquireJobLease(
 
 export function releaseJobLease(db: DatabaseSync, jobName: string, owner: string): void {
   db.prepare("DELETE FROM job_locks WHERE job_name = ? AND owner = ?").run(jobName, owner);
+}
+
+export interface JobLockRow {
+  jobName: string;
+  owner: string;
+  acquiredAt: string;
+  expiresAt: string;
+}
+
+export function listJobLocks(db: DatabaseSync): JobLockRow[] {
+  const rows = db
+    .prepare(
+      `SELECT job_name, owner, acquired_at, expires_at FROM job_locks ORDER BY job_name`,
+    )
+    .all() as Array<{
+    job_name: string;
+    owner: string;
+    acquired_at: string;
+    expires_at: string;
+  }>;
+  return rows.map((row) => ({
+    jobName: row.job_name,
+    owner: row.owner,
+    acquiredAt: row.acquired_at,
+    expiresAt: row.expires_at,
+  }));
 }
 
 // ---------------------------------------------------------------------------

@@ -62,15 +62,37 @@ export function rewriteDashboardLinks(html: string, rawBasePath: string): string
       return `href="${target}"`;
     },
   );
+  out = out.replace(
+    /href="\/placements\/(\d+)\?days=(\d+)"/g,
+    (_match, id: string, days: string) => {
+      const target =
+        days === "14"
+          ? `${base}/placements/${id}/`
+          : `${base}/placements/${id}/days/${days}/`;
+      return `href="${target}"`;
+    },
+  );
 
   // Exact navigation links.
   out = out.replace(/href="\/"/g, `href="${base}/"`);
   out = out.replace(/href="\/sites"/g, `href="${base}/sites/"`);
+  out = out.replace(/href="\/readiness"/g, `href="${base}/readiness/"`);
   out = out.replace(/href="\/deployments"/g, `href="${base}/deployments/"`);
-  // Site detail links without query string.
+  out = out.replace(/href="\/alerts"/g, `href="${base}/alerts/"`);
+  out = out.replace(/href="\/changes"/g, `href="${base}/changes/"`);
+  out = out.replace(/href="\/status"/g, `href="${base}/status/"`);
+  out = out.replace(/href="\/api-log"/g, `href="${base}/api-log/"`);
+  out = out.replace(/href="\/api-log\?errors=1"/g, `href="${base}/api-log/errors/"`);
+  // Site and placement detail links without query string.
   out = out.replace(/href="\/sites\/([^"/?#]+)"/g, `href="${base}/sites/$1/"`);
+  out = out.replace(/href="\/placements\/(\d+)"/g, `href="${base}/placements/$1/"`);
 
   return out;
+}
+
+/** Server-only GET range forms cannot submit on static hosting; strip them from snapshots. */
+export function stripDashboardForms(html: string): string {
+  return html.replace(/<form class="range-form"[\s\S]*?<\/form>/g, "");
 }
 
 function injectNotice(html: string, notice: string | undefined): string {
@@ -136,7 +158,7 @@ async function main(): Promise<void> {
     if (status !== expectedStatus) {
       throw new Error(`GET ${urlPath} returned HTTP ${status} (expected ${expectedStatus})`);
     }
-    const html = injectNotice(rewriteDashboardLinks(body, basePath), notice);
+    const html = injectNotice(stripDashboardForms(rewriteDashboardLinks(body, basePath)), notice);
     writeText(relPath, html);
   };
 
@@ -147,7 +169,18 @@ async function main(): Promise<void> {
     for (const match of sitesProbe.body.matchAll(/href="\/sites\/([^"/?]+)"/g)) {
       domains.add(match[1]!);
     }
-    log(`Export dashboard: db=${dbPath} out=${outDir} base=${basePath || "/"} domains=${domains.size}`);
+    const placementRows = db
+      .prepare(
+        `SELECT placement_id AS id FROM placements
+         UNION
+         SELECT DISTINCT placement_id AS id FROM stats_daily WHERE sub_id = ''
+         ORDER BY id`,
+      )
+      .all() as Array<{ id: number }>;
+    const placements = placementRows.map((row) => Number(row.id));
+    log(
+      `Export dashboard: db=${dbPath} out=${outDir} base=${basePath || "/"} domains=${domains.size} placements=${placements.length}`,
+    );
 
     for (const days of RANGES) {
       const overviewOut = days === 14 ? "index.html" : `days/${days}/index.html`;
@@ -161,13 +194,27 @@ async function main(): Promise<void> {
             : `sites/${domain}/days/${days}/index.html`;
         await writePage(`/sites/${domain}?days=${days}`, detailOut);
       }
+      for (const placementId of placements) {
+        const detailOut =
+          days === 14
+            ? `placements/${placementId}/index.html`
+            : `placements/${placementId}/days/${days}/index.html`;
+        await writePage(`/placements/${placementId}?days=${days}`, detailOut);
+      }
     }
 
     await writePage("/deployments", "deployments/index.html");
+    await writePage("/readiness", "readiness/index.html");
+    await writePage("/alerts", "alerts/index.html");
+    await writePage("/changes", "changes/index.html");
+    await writePage("/status", "status/index.html");
+    await writePage("/api-log", "api-log/index.html");
+    await writePage("/api-log?errors=1", "api-log/errors/index.html");
     await writePage("/halaman-tidak-ditemukan", "404.html", 404);
 
     // Static JSON/CSV artifacts (useful for integrations or downloads).
     writeText("api/health.json", (await fetchText("/api/health")).body);
+    writeText("api/status.json", (await fetchText("/api/status")).body);
     writeText("api/portfolio.json", (await fetchText("/api/portfolio?days=14")).body);
     for (const dataset of EXPORT_DATASETS) {
       const csv = await fetchText(`/export.csv?dataset=${dataset}&days=14`);

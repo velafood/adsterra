@@ -70,6 +70,8 @@ export interface PortfolioReport {
   previousPeriod: Period;
   /** Set when the report is scoped to a single domain. */
   domainId?: number;
+  /** Set when the report is scoped to a single placement. */
+  placementId?: number;
   hasData: boolean;
   previousHasData: boolean;
   totals: Metrics;
@@ -91,6 +93,8 @@ export interface BuildPortfolioOptions {
   now?: Date;
   /** Restrict every metric to one Adsterra domain id. */
   domainId?: number;
+  /** Restrict every metric to one Adsterra placement id. */
+  placementId?: number;
   /** Optional sites folder to enrich status + slot mapping from site.config.json. */
   sitesDir?: string;
   includeRecommendations?: boolean;
@@ -129,6 +133,30 @@ export function resolvePortfolioDates(opts: {
     throw new AdsterraConfigError("Rentang laporan analitik maksimal 366 hari");
   }
   return { startDate, endDate, days };
+}
+
+export interface RevenueForecast {
+  basisDays: number;
+  avgDailyRevenue: number;
+  horizonDays: number;
+  projectedRevenue: number;
+}
+
+/**
+ * Simple deterministic moving-average projection: average revenue of the last
+ * up to 7 days in the report period multiplied by the horizon (default 7 days).
+ */
+export function forecastRevenue(daily: DailyPoint[], horizonDays = 7): RevenueForecast {
+  const horizon = Number.isFinite(horizonDays) ? Math.max(1, Math.floor(horizonDays)) : 7;
+  const basis = daily.slice(-Math.min(7, daily.length));
+  const avgDailyRevenue =
+    basis.length > 0 ? basis.reduce((sum, point) => sum + point.revenue, 0) / basis.length : 0;
+  return {
+    basisDays: basis.length,
+    avgDailyRevenue,
+    horizonDays: horizon,
+    projectedRevenue: avgDailyRevenue * horizon,
+  };
 }
 
 function previousPeriodOf(period: Period): Period {
@@ -189,13 +217,20 @@ export function buildPortfolioReport(
   const period = resolvePortfolioDates(options);
   const previousPeriod = previousPeriodOf(period);
   const domainId = options.domainId;
+  const placementId = options.placementId;
   const hints = readSiteHints(options.sitesDir);
 
-  const curRaw = getRangeTotals(db, period.startDate, period.endDate, domainId);
+  const curRaw = getRangeTotals(db, period.startDate, period.endDate, domainId, placementId);
   const totals = computeMetrics(curRaw);
   const hasData = curRaw.impressions > 0 || curRaw.clicks > 0 || curRaw.revenue > 0;
 
-  const prevRaw = getRangeTotals(db, previousPeriod.startDate, previousPeriod.endDate, domainId);
+  const prevRaw = getRangeTotals(
+    db,
+    previousPeriod.startDate,
+    previousPeriod.endDate,
+    domainId,
+    placementId,
+  );
   const previousHasData = prevRaw.impressions > 0 || prevRaw.clicks > 0 || prevRaw.revenue > 0;
   const previousTotals = previousHasData ? computeMetrics(prevRaw) : null;
   const changes: PortfolioChanges = {
@@ -207,7 +242,10 @@ export function buildPortfolioReport(
 
   // Daily series, zero-filled for every day in the period.
   const dailyRows = new Map(
-    getDailySeries(db, period.startDate, period.endDate, domainId).map((row) => [row.date, row]),
+    getDailySeries(db, period.startDate, period.endDate, domainId, placementId).map((row) => [
+      row.date,
+      row,
+    ]),
   );
   const daily: DailyPoint[] = [];
   for (let date = period.startDate; date <= period.endDate; date = addDays(date, 1)) {
@@ -217,12 +255,19 @@ export function buildPortfolioReport(
   }
 
   const prevSites = new Map(
-    getDomainBreakdownRange(db, previousPeriod.startDate, previousPeriod.endDate).map((row) => [
-      String(row.domainId ?? "null"),
-      row,
-    ]),
+    getDomainBreakdownRange(
+      db,
+      previousPeriod.startDate,
+      previousPeriod.endDate,
+      placementId,
+    ).map((row) => [String(row.domainId ?? "null"), row]),
   );
-  const sites: SitePerformance[] = getDomainBreakdownRange(db, period.startDate, period.endDate)
+  const sites: SitePerformance[] = getDomainBreakdownRange(
+    db,
+    period.startDate,
+    period.endDate,
+    placementId,
+  )
     .filter((row) => domainId === undefined || row.domainId === domainId)
     .map((row) => {
       const metrics = computeMetrics(row);
@@ -239,15 +284,20 @@ export function buildPortfolioReport(
     });
 
   const prevPlacements = new Map(
-    getPlacementBreakdownRange(db, previousPeriod.startDate, previousPeriod.endDate, domainId).map(
-      (row) => [row.placementId, row],
-    ),
+    getPlacementBreakdownRange(
+      db,
+      previousPeriod.startDate,
+      previousPeriod.endDate,
+      domainId,
+      placementId,
+    ).map((row) => [row.placementId, row]),
   );
   const placements: PlacementPerformance[] = getPlacementBreakdownRange(
     db,
     period.startDate,
     period.endDate,
     domainId,
+    placementId,
   ).map((row) => {
     const metrics = computeMetrics(row);
     const prev = prevPlacements.get(row.placementId);
@@ -271,6 +321,7 @@ export function buildPortfolioReport(
     period.endDate,
     200,
     domainId,
+    placementId,
   ).map((row) => {
     const metrics = computeMetrics(row);
     return {
@@ -288,6 +339,7 @@ export function buildPortfolioReport(
     period.startDate,
     period.endDate,
     domainId,
+    placementId,
   ).map((row) => {
     const metrics = computeMetrics(row);
     const domain =
@@ -306,6 +358,7 @@ export function buildPortfolioReport(
     period,
     previousPeriod,
     ...(domainId !== undefined ? { domainId } : {}),
+    ...(placementId !== undefined ? { placementId } : {}),
     hasData,
     previousHasData,
     totals,

@@ -69,7 +69,7 @@ File kunci:
 - `src/site/` — `config.ts` (schema + validasi + aktivasi), `registry.ts` (snippet), `content.ts` (frontmatter + Markdown), `injector.ts`, `builder.ts`, `static-server.ts`, `loader.ts`, `playwright-loader.ts`, `verifier.ts`, `verify-service.ts`.
 - `src/alerts/quiet-hours.ts` — window quiet hours (default 22:00–07:00 WIB) untuk menunda alert non-critical.
 - `src/analytics/` — `portfolio.ts` (laporan multi-situs + periode pembanding + scoping domain), `recommendations.ts` (rule engine rekomendasi), `csv.ts` (export CSV), `format.ts` (laporan teks).
-- `src/dashboard/` — `render.ts` (HTML server-rendered + CSS inline + grafik SVG), `server.ts` (`node:http`, Basic Auth opsional, route HTML/JSON/CSV).
+- `src/dashboard/` — `render.ts` (HTML server-rendered + CSS inline + grafik SVG), `ops.ts` (snapshot operasional worker/API + checklist readiness situs), `server.ts` (`node:http`, Basic Auth opsional, route HTML/JSON/CSV).
 
 ## 3. Skema data (SQLite)
 
@@ -206,7 +206,8 @@ Rule-based, deterministik, dengan ID stabil & prioritas (`high`/`medium`/`low`),
 ### Dashboard web read-only (`src/dashboard/`)
 - Server `node:http` tanpa framework; HTML server-rendered, CSS inline, grafik SVG inline; **tanpa JavaScript klien** (CSP `default-src 'none'; style-src 'unsafe-inline'`), hanya GET/HEAD, header keamanan (`nosniff`, `no-referrer`, `no-store`).
 - Bind default `127.0.0.1:8787` (`DASHBOARD_HOST`/`DASHBOARD_PORT`); Basic Auth opsional via `DASHBOARD_USER`/`DASHBOARD_PASSWORD` (flag `--no-auth`); untuk publik di belakang reverse proxy + HTTPS.
-- Route: `/` (overview + range `?days=`/`?start=&end=`), `/sites`, `/sites/<domain>`, `/deployments`, `/api/health`, `/api/portfolio` (JSON), `/export.csv?dataset=sites|placements|countries|subids|daily` (CSV via `src/analytics/csv.ts`, escaping RFC 4180).
+- Route: `/` (overview + range `?days=`/`?start=&end=` + form tanggal + proyeksi 7 hari), `/sites`, `/sites/<domain>`, `/placements/<id>`, `/readiness`, `/deployments`, `/alerts`, `/changes`, `/status`, `/api-log`, `/api/health`, `/api/status`, `/api/portfolio` (JSON), `/export.csv?dataset=sites|placements|countries|subids|daily` (CSV via `src/analytics/csv.ts`, escaping RFC 4180).
+- Operasional & action center: `/status` merangkum `job_runs`, `job_locks`, token expiry, `api_call_log` 24 jam, freshness `stats_daily`, jumlah baris tabel, dan progres target revenue bulanan dari setting `monthly_revenue_target_usd`; `/readiness` membaca folder `sites/` + registry + `deployments` untuk checklist dan langkah manual berikutnya. `/alerts`, `/changes`, dan `/api-log` menyediakan riwayat audit read-only.
 - Data terbatas pada SQLite yang sudah tersinkron (tidak ada panggilan API Adsterra saat dashboard diakses); `site verify`/worker tetap sumber data tabel `deployments`.
 - Export CSV juga tersedia via CLI `analytics export --dataset ... [--out file]`; laporan teks via `analytics report`.
 

@@ -83,11 +83,18 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 
 | Route | Isi |
 |---|---|
-| `/` | Overview: KPI (revenue, impressions, clicks, CTR, CPM + perubahan vs periode sebelumnya), grafik revenue harian, rekomendasi, tabel situs, top countries, top placements, top sub-id. Query: `?days=7|14|30|90` atau `?start=YYYY-MM-DD&end=YYYY-MM-DD` |
+| `/` | Overview: KPI (revenue, impressions, clicks, CTR, CPM + perubahan vs periode sebelumnya), grafik revenue harian, proyeksi 7 hari (moving average), rekomendasi, tabel situs, top countries, top placements, top sub-id. Form rentang tanggal GET + query `?days=7|14|30|90` atau `?start=YYYY-MM-DD&end=YYYY-MM-DD` |
 | `/sites` | Semua situs (akun Adsterra + folder `sites/`), status, revenue, perubahan, verifikasi deploy terakhir |
 | `/sites/<domain>` | Detail satu situs: KPI, tren, rekomendasi, placements, negara, sub-id, verifikasi deploy terakhir |
+| `/placements/<id>` | Drill-down satu placement: KPI, tren, proyeksi, rekomendasi, negara, sub-id |
+| `/readiness` | Action center situs dari folder `sites/`: checklist config, domainId, placement/snippet, konten, deployUrl, verifikasi, dan langkah manual berikutnya |
 | `/deployments` | Riwayat verifikasi deploy (tabel `deployments`) |
+| `/alerts` | Riwayat alert terkirim (`alerts_sent`) |
+| `/changes` | Riwayat perubahan inventory (`inventory_changes`) |
+| `/status` | Operasional: status 7 job worker, lease, token expiry, ringkasan API 24 jam, freshness data, progres target revenue bulanan (`monthly_revenue_target_usd`) |
+| `/api-log` | Audit log panggilan API (`?errors=1` untuk hanya error) |
 | `/api/health` | JSON status server & jumlah baris DB |
+| `/api/status` | JSON snapshot operasional (jobs, locks, token, API summary, counts, target) |
 | `/api/portfolio?...` | JSON laporan portofolio (parameter sama dengan `/`, plus `domain=`) |
 | `/export.csv?dataset=sites|placements|countries|subids|daily&...` | Download CSV |
 
@@ -226,7 +233,7 @@ src/
   alerts/       engine.ts (rules, token expiry, inventory/job/deployment alerts), dispatch.ts, quiet-hours.ts
   analytics/    portfolio.ts (laporan multi-situs + periode pembanding), recommendations.ts (rule-based),
                 csv.ts (export CSV), format.ts (laporan teks)
-  dashboard/    render.ts (HTML + CSS + SVG chart), server.ts (node:http, Basic Auth, JSON/CSV API)
+  dashboard/    render.ts (HTML + CSS + SVG chart), ops.ts (status worker/API + readiness), server.ts (node:http, Basic Auth, JSON/CSV API)
   notify/       telegram.ts
   worker/       scheduler.ts, jobs.ts (7 jobs), main.ts
   site/         config.ts (schema+validasi+aktivasi), registry.ts, content.ts (frontmatter+markdown),
