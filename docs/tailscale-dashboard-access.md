@@ -2,10 +2,11 @@
 
 Dokumen ini mencatat cara mengakses dashboard Adsterra di VPS Contabo lewat **Tailscale Serve** dan membagikannya ke **2 teman** (total 3 user termasuk pemilik).
 
-## Status saat ini (29 Des 2026)
+## Status saat ini (2 Jan 2027)
 
 - Mesin Tailscale: `ruang-vps` (tailnet `tail3da299.ts.net`)
-- Tailscale client: v1.104.6
+- Tailscale client: v1.104.6; `tailscaled` **active & enabled**
+- MagicDNS **enabled tailnet-wide** (`suffix = tail3da299.ts.net`); sertifikat HTTPS Let's Encrypt valid untuk `ruang-vps.tail3da299.ts.net`
 - Dashboard VPS: `adsterra-dashboard.service`, bind `127.0.0.1:8787`, Basic Auth aktif
 - Mapping Tailscale Serve yang sudah dibuat:
 
@@ -37,26 +38,42 @@ tailscale serve --https=8446 off
 
 `--bg` membuat mapping tetap jalan di background dan aktif kembali setelah reboot. Jangan menjalankan `tailscale serve reset` karena akan menghapus semua mapping service lain di mesin ini.
 
+## Akses dari Android pemilik
+
+Pemilik memakai akun Tailscale yang sama (`bee7rafiud@`), jadi tidak perlu share node:
+
+1. Install aplikasi **Tailscale** dari Play Store, login akun yang sama, aktifkan VPN toggle.
+2. Buka Chrome ke **https://ruang-vps.tail3da299.ts.net:8446/**
+3. Login Basic Auth sesuai kredensial dashboard Anda.
+4. Jika nama `.ts.net` tidak resolve: aktifkan **Use Tailscale DNS/MagicDNS** di aplikasi Tailscale Android. Jangan memakai Tailscale bersamaan dengan VPN lain di Android.
+
+Catatan: `tailscale serve status` di VPS membuktikan mapping 8446 → 8787 aktif; request tanpa auth mendapat HTTP 401 dari dashboard (berarti proxy bekerja). Jangan menjalankan `tailscale serve reset`.
+
 ## Berbagi akses ke 3 user total (Anda + 2 teman)
 
-Paket **Tailscale Personal gratis (2026)** mendukung sampai **6 user**, jadi 3 user termasuk pemilik masih aman. Tailscale Serve bersifat **tailnet-only** — teman tidak bisa membuka URL tanpa Tailscale.
+Paket **Tailscale Personal gratis** mendukung sampai **6 user**, jadi 3 user termasuk pemilik masih aman. Tailscale Serve bersifat **tailnet-only** — user shared tidak bisa membuka URL tanpa Tailscale.
 
-### Cara yang disarankan: share node `ruang-vps`
+### Masing-masing memakai akun Tailscale sendiri: share node `ruang-vps`
 
 1. Buka https://console.tailscale.com/admin/machines
 2. Cari mesin **`ruang-vps`** → klik **Share**
-3. Pilih **Share by email** atau **Copy invite link**:
-   - Buat link **single-use** terpisah untuk tiap teman (lebih aman).
-   - Link yang tidak dipakai kedaluwarsa setelah 30 hari.
-4. Kirim link ke masing-masing teman.
+3. Buat **single-use invite link terpisah** untuk masing-masing dari 2 teman (jangan pakai satu link untuk keduanya). Link yang tidak dipakai kedaluwarsa setelah 30 hari.
+4. Kirim masing-masing link ke teman yang bersangkutan.
 5. Di perangkat teman:
-   - Install aplikasi Tailscale (Android/iOS/Windows/macOS/Linux).
-   - Login dengan akun Tailscale masing-masing (gratis).
-   - Buka link undangan dan terima share.
+   - Install aplikasi Tailscale (Android/iOS/Windows/macOS/Linux) dan login dengan **akun Tailscale masing-masing** (gratis).
+   - Buka link undangan dan terima share node `ruang-vps`.
    - Pastikan Tailscale aktif, lalu buka:
      **https://ruang-vps.tail3da299.ts.net:8446/**
-   - Login Basic Auth dengan kredensial dashboard. Untuk 3 user terpisah, isi `DASHBOARD_USERS=user1:pass1,user2:pass2,user3:pass3` di `.env` (meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD`); bagikan masing-masing kredensial lewat jalur pribadi/password manager, jangan commit ke repo.
+   - Login Basic Auth dengan **kredensial dashboard masing-masing**.
+6. Di sisi Anda, `.env` sudah memiliki baris `DASHBOARD_USERS=` (kosong). Isi 3 pasang kredensial dipisah koma, contoh:
+   ```bash
+   DASHBOARD_USERS=owner:passwordOwner,rekan1:passwordRekan1,rekan2:passwordRekan2
+   ```
+   Lalu restart: `sudo systemctl restart adsterra-dashboard`.
+   - `DASHBOARD_USERS` meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD` lama.
+   - Bagikan masing-masing kredensial lewat jalur pribadi/password manager, jangan commit ke repo/chat.
    - Jika satu user gagal login berulang, rate limit mengunci kombinasi user+klien tersebut saja (user lain tetap bisa masuk).
+   - Setelah diisi, verifikasi service `active` dan login dari browser Android masing-masing.
 
 Dengan node sharing, teman hanya menerima akses ke mesin `ruang-vps`, bukan seluruh perangkat di tailnet Anda. Shared node juga default-nya quarantined (tidak bisa memulai koneksi keluar).
 
