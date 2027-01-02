@@ -494,7 +494,7 @@ describe("dashboard HTTP server", () => {
       };
       health: { status: string; checks: Array<{ key: string; severity: string }> };
     };
-    expect(snapshot.jobSummary).toEqual({ total: 7, ok: 1, error: 1, never: 5 });
+    expect(snapshot.jobSummary).toEqual({ total: 8, ok: 1, error: 1, never: 6 });
     expect(snapshot.tokenExpiry).toMatchObject({ level: "warning", expiresOn: "2027-01-15" });
     expect(snapshot.apiSummary24h).toMatchObject({ total: 2, ok: 1, errors: 1, cached: 0 });
     expect(snapshot.revenueTarget.configuredTargetUsd).toBe(500);
@@ -1126,7 +1126,7 @@ describe("dashboard HTTP server — empty database", () => {
       };
       expect(statusJson.tokenExpiry).toBeNull();
       expect(statusJson.revenueTarget.configuredTargetUsd).toBeNull();
-      expect(statusJson.jobSummary).toMatchObject({ total: 7, never: 7 });
+      expect(statusJson.jobSummary).toMatchObject({ total: 8, never: 8 });
       expect(statusJson.runtime).toBeNull();
       expect(statusJson.health.status).toBe("warning");
       expect(statusJson.health.checks.map((check) => check.key)).toEqual(

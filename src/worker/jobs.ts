@@ -10,6 +10,7 @@ import {
   REPORT_COVERED_CODES,
 } from "../alerts/engine.js";
 import type { QuietHoursRule } from "../alerts/quiet-hours.js";
+import { evaluateSystemHealthAlerts } from "../alerts/system-health.js";
 import type { PageLoader } from "../site/loader.js";
 import { markAlertsSent, pruneAlertsSent, pruneApiCallLog } from "../db/repository.js";
 import { buildDailyReport, formatDailyReport } from "../report/daily.js";
@@ -39,6 +40,20 @@ export const WORKER_SCHEDULES = {
 
 export const DEFAULT_STATS_INTERVAL_MINUTES = 30;
 
+export interface WorkerSystemHealthOptions {
+  /** Directory containing last-backup/last-verify/last-offsite JSON sidecars. */
+  backupDir?: string;
+  /** Filesystem path for disk usage check. Default "/". */
+  diskPath?: string;
+  /** How often the system-health job runs. Default 60 minutes. */
+  intervalMinutes?: number;
+  /** Include backup offsite (R2) missing/stale checks. Default true. */
+  includeOffsite?: boolean;
+  /** Stats sync interval used for stale threshold. */
+  statsSyncIntervalMinutes?: number;
+  staleSyncThresholdMinutes?: number;
+}
+
 export interface WorkerJobContext {
   db: DatabaseSync;
   client: Pick<AdsterraClient, "getDomains" | "getPlacements" | "getSmartLinks" | "getStats">;
@@ -56,6 +71,8 @@ export interface WorkerJobContext {
   quietHours?: QuietHoursRule | null;
   /** Parallel pages checked per site by verify-sites. Default 3. */
   verifyConcurrency?: number;
+  /** Enables the proactive system-health alert job when provided. */
+  systemHealth?: WorkerSystemHealthOptions;
 }
 
 export interface WorkerJobDefinition extends ScheduledJob {
@@ -79,7 +96,7 @@ export function createWorkerJobs(input: WorkerJobContext): WorkerJobDefinition[]
     throw new RangeError(`statsIntervalMinutes must be a positive integer, got ${statsIntervalMinutes}`);
   }
 
-  return [
+  const jobs: WorkerJobDefinition[] = [
     {
       name: "sync-stats",
       description: `sync canonical + sub-id stats every ${statsIntervalMinutes} min (trailing 7 days)`,
@@ -201,6 +218,33 @@ export function createWorkerJobs(input: WorkerJobContext): WorkerJobDefinition[]
       },
     },
   ];
+
+  if (input.systemHealth) {
+    const health = input.systemHealth;
+    const intervalMinutes = health.intervalMinutes ?? 60;
+    if (!Number.isInteger(intervalMinutes) || intervalMinutes < 1) {
+      throw new RangeError(
+        `systemHealth.intervalMinutes must be a positive integer, got: ${intervalMinutes}`,
+      );
+    }
+    jobs.push({
+      name: "system-health",
+      description: `disk/backup/sync health alerts every ${intervalMinutes} min`,
+      schedule: { kind: "interval", everyMs: intervalMinutes * 60_000 },
+      run: async () => {
+        const now = getNow();
+        const alerts = evaluateSystemHealthAlerts(db, { ...health, now });
+        await dispatchAlerts(db, alerts, {
+          notify,
+          now,
+          title: "Kesehatan Sistem Adsterra",
+          quietHours: input.quietHours ?? null,
+        });
+      },
+    });
+  }
+
+  return jobs;
 }
 
 /** Scheduler onJobError handler: sends an hourly-deduped failure alert. */

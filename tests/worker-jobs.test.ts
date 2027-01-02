@@ -36,6 +36,7 @@ describe("worker runtime with fixtures (end-to-end Phase 1)", () => {
       now: () => new Date(nowMs),
       owner: "test-worker",
       log: () => {},
+      systemHealth: false,
     });
 
     const results = await runtime.scheduler.tick();

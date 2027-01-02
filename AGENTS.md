@@ -71,6 +71,7 @@ Repo-specific instructions for coding sessions. Read before changing code. Detai
 - `src/db/database.ts` uses `CREATE TABLE IF NOT EXISTS`; no migration framework. Adding/changing columns requires explicit migration handling for existing DB files (live DB exists). File DBs use WAL.
 - `stats_daily(date, placement_id, country, sub_id)` grain: canonical totals `WHERE sub_id = ''`; SmartLink sub-id rows `WHERE country = '' AND sub_id != ''`. Do not mix both grains in totals.
 - Worker schedules use persisted `job_runs`/`job_locks` (lease/catch-up/retry); quiet hours default 22:00–07:00 WIB (`warning`/`info` deferred, `critical` immediate). Health stale threshold for `sync-stats`: max(90 min, 3× interval).
+- Proactive `system-health` worker job (default on in `createWorkerRuntime`; `systemHealth:false` disables it, e.g. deterministic tests) runs hourly and alerts Telegram for low disk, backup local/verify/offsite issues (sidecar `/home/adsterra/backups`, env `BACKUP_DIR`), job errors, and stale `sync-stats`; dedupe is per issue per UTC day via `alerts_sent`. `/status` `EXPECTED_WORKER_JOBS` includes it.
 
 ## Verification checklist
 

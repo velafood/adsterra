@@ -158,6 +158,7 @@ Semua threshold bisa di-override lewat `buildRecommendations(report, options)`.
 | `token-check` | harian 00:20 | 07:20 | Alert bila `api_token_expires_at` ≤30 hari (warning) / ≤7 hari (critical) / sudah lewat |
 | `prune` | harian 00:30 | 07:30 | Hapus `api_call_log` >14 hari dan `alerts_sent` >180 hari |
 | `verify-sites` | harian 00:45 | 07:45 | Verifikasi semua situs aktif yang punya `deployUrl` dengan Chromium (Playwright); catat ke `deployments`; alert critical bila gagal (dedupe per situs per hari) |
+| `system-health` | interval 60 mnt | – | Proactive health alert Telegram: disk VPS low (<10% / <5 GB; critical <5% / <2 GB), backup lokal stale/missing, verifikasi backup gagal/missing/stale, offsite R2 missing/stale, job error, `sync-stats` stale; dedupe per isu per hari UTC; mengikuti quiet hours (warning ditunda, critical langsung) |
 
 Perilaku scheduler:
 - **Persisten**: status tiap job di `job_runs`; restart tidak mengulang job yang sudah jalan.
@@ -178,6 +179,7 @@ Perilaku scheduler:
 | Token API | ≤30 hari (warning), ≤7 hari (critical), kedaluwarsa (critical) | warning/critical | `token_expiry:<tanggal>:<level>` |
 | Job gagal | error job (401/403 → `api_auth_error`) | critical | per job per jam |
 | Verifikasi deploy gagal | halaman/slot tidak ditemukan pada verifikasi situs | critical | `deploy_verification_failed:<domain>:<date>` |
+| Kesehatan sistem | disk low/critical, backup lokal stale/missing, verifikasi backup gagal/missing/stale, backup offsite missing/stale, job error, sync-stats stale | warning/critical | `system_health:<issue>:<date>` |
 
 ## Konfigurasi environment
 
@@ -205,6 +207,7 @@ Perilaku scheduler:
 | `DASHBOARD_USERS` | – | Basic Auth multi-user `user1:pass1,user2:pass2` (opsional; meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD`) |
 | `DASHBOARD_USER`, `DASHBOARD_PASSWORD` | – | Basic Auth satu user (opsional; fallback lama bila `DASHBOARD_USERS` kosong) |
 | `USD_IDR_RATE` | – | Opsional; kurs display-only untuk estimasi Rupiah di dashboard (tanpa call API eksternal) |
+| `BACKUP_DIR` | `/home/adsterra/backups` | Direktori sidecar backup yang dibaca job `system-health` (dan default script backup) |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | – | Opsional; upload backup SQLite harian ke Cloudflare R2 via `rclone` |
 | `R2_PREFIX`, `R2_KEEP_DAYS` | `adsterra`, `30` | Prefix objek dan retensi offsite di R2 |
 | `ALERT_QUIET_HOURS` | `22:00-07:00` | Window quiet hours (`off` untuk menonaktifkan) |

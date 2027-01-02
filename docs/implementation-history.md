@@ -175,3 +175,22 @@ Catatan kronologis perubahan besar agar konteks dan keputusan mudah dilacak. Det
 3. [ ] **Per-user auth lanjutan** — multi-user Basic Auth sudah aktif opsional; session/audit/Supabase Auth bila dibutuhkan.
 4. [ ] **Skala besar (tunda)** — Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
 - Verifikasi: `npm run typecheck`, **234 test**, `npm run build`, export statis demo, restart dashboard VPS.
+
+## 2027-01-02 — Proactive system-health alerts via Telegram
+
+- New evaluator `src/alerts/system-health.ts` (`evaluateSystemHealthAlerts`) + worker job `system-health` (interval default 60 menit, enabled by default di `createWorkerRuntime`; `systemHealth:false` hanya untuk test):
+  - disk VPS: warning <10% atau <5 GB; critical <5% atau <2 GB.
+  - backup lokal: missing/stale >26 jam; verifikasi backup failed (critical)/missing/stale >8 hari; offsite R2 missing/stale >26 jam.
+  - worker jobs: `lastStatus = error` (critical) dan `sync-stats` stale > max(90 menit, 3× interval).
+  - alert dikirim via `dispatchAlerts` (Telegram/console) dengan dedupe `alerts_sent` per isu per hari UTC dan mengikuti quiet hours.
+- `BACKUP_DIR` env dibaca worker (default `/home/adsterra/backups`); dashboard `EXPECTED_WORKER_JOBS` mencakup `system-health`.
+- Test baru `tests/system-health.test.ts` untuk disk thresholds, backup sidecars, job/sync stale, dispatch+dedupe; test dashboard/worker disesuaikan.
+- Dokumentasi diperbarui: `README.md`, `docs/architecture.md`, `.env.example`, `docs/implementation-history.md`, `AGENTS.md`.
+
+### Backlog terkini
+1. [x] **Proactive system-health alerts Telegram** — selesai.
+2. [ ] **Backup offsite R2** — kode/timer siap; aktif setelah `rclone` dipasang dan `R2_*` diisi di `.env`.
+3. [ ] **Per-user auth lanjutan** — multi-user Basic Auth sudah ada; session/audit/Supabase Auth opsional.
+4. [ ] **Monthly report / audit login / site factory lanjutan** — opsional sesuai kebutuhan.
+5. [ ] **Skala besar (tunda)** — Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
+- Verifikasi: `npm run typecheck`, **239 test**, `npm run build`, restart worker VPS.

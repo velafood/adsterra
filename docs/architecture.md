@@ -130,6 +130,7 @@ Aturan query penting:
 | `token-check` | harian 00:20 | 07:20 | `evaluateTokenExpiry` → dispatch alert (dedupe) |
 | `prune` | harian 00:30 | 07:30 | Hapus `api_call_log` >14 hari, `alerts_sent` >180 hari |
 | `verify-sites` | harian 00:45 | 07:45 | Verifikasi remote semua situs aktif ber-`deployUrl` (Chromium), catat `deployments`, alert critical bila gagal (dedupe per situs per hari). Tanpa `deployUrl` → skip tanpa membuat browser |
+| `system-health` | interval 60 mnt | – | Cek disk VPS, backup lokal/verifikasi/offsite (sidecar `/home/adsterra/backups`), job error, dan `sync-stats` stale; kirim alert Telegram (dedupe per isu per hari, quiet hours) |
 
 Mekanika `Scheduler` (`src/worker/scheduler.ts`):
 - **Jenis jadwal**: interval, daily (HH:MM UTC), weekly (weekdayUtc 0=Minggu..6=Sabtu + HH:MM UTC).
@@ -153,6 +154,7 @@ Mekanika `Scheduler` (`src/worker/scheduler.ts`):
 | Job gagal / auth API 401/403 | `onJobError` scheduler | critical | ✅ |
 | Laporan mingguan | `weekly-report` Senin 00:15 UTC | info | ✅ |
 | Verifikasi deploy gagal | `verify-sites` / `site verify --notify` | critical | ✅ |
+| Kesehatan sistem | `system-health` (disk, backup, offsite, job, sync stale) | warning/critical | ✅ |
 | Forward notifikasi domain Adsterra (Telegram/WhatsApp) | opsional | info | berikutnya (opsional) |
 
 Aturan: dedupe via `alerts_sent`; `--dry-run` tidak menandai; daily digest menandai alert revenue/impressions yang sudah tampil di body laporan; pesan plain text diurutkan critical → warning → info.

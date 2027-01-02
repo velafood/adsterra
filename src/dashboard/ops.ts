@@ -38,6 +38,7 @@ export const MONTHLY_REVENUE_TARGET_KV_KEY = "monthly_revenue_target_usd";
 
 export const EXPECTED_WORKER_JOBS = [
   "sync-stats",
+  "system-health",
   "daily-report",
   "sync-inventory",
   "weekly-report",

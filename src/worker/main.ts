@@ -5,7 +5,12 @@ import { parseQuietHours } from "../alerts/quiet-hours.js";
 import type { AppConfig } from "../config.js";
 import { insertApiCallLog } from "../db/repository.js";
 import { sendTelegramMessage } from "../notify/telegram.js";
-import { createWorkerJobs, dispatchJobFailureAlert, type WorkerJobDefinition } from "./jobs.js";
+import {
+  createWorkerJobs,
+  dispatchJobFailureAlert,
+  type WorkerJobDefinition,
+  type WorkerSystemHealthOptions,
+} from "./jobs.js";
 import { Scheduler } from "./scheduler.js";
 
 export interface WorkerNotifier {
@@ -44,6 +49,8 @@ export interface WorkerRuntimeOptions {
   now?: () => Date;
   fetchImpl?: typeof fetch;
   log?: (line: string) => void;
+  /** Enable proactive system-health alerts (default enabled with VPS backup dir). */
+  systemHealth?: WorkerSystemHealthOptions | false;
 }
 
 /**
@@ -72,6 +79,15 @@ export function createWorkerRuntime(config: AppConfig, opts: WorkerRuntimeOption
     },
   });
 
+  const systemHealth =
+    opts.systemHealth === false
+      ? undefined
+      : {
+          backupDir: process.env.BACKUP_DIR ?? "/home/adsterra/backups",
+          diskPath: "/",
+          statsSyncIntervalMinutes: config.statsSyncIntervalMinutes,
+          ...opts.systemHealth,
+        };
   const jobs = createWorkerJobs({
     db,
     client,
@@ -83,6 +99,7 @@ export function createWorkerRuntime(config: AppConfig, opts: WorkerRuntimeOption
     siteDistDir: config.siteDistDir,
     quietHours: parseQuietHours(config.alertQuietHours, config.alertUtcOffsetMinutes),
     verifyConcurrency: config.verifyConcurrency,
+    ...(systemHealth !== undefined ? { systemHealth } : {}),
   });
 
   const scheduler = new Scheduler(db, jobs, {
