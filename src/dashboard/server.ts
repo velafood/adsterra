@@ -3,14 +3,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { DatabaseSync } from "node:sqlite";
 import type { DashboardUser } from "../config.js";
 import { EXPORT_DATASETS, exportPortfolioCsv, type ExportDataset } from "../analytics/csv.js";
-import {
-  buildPortfolioReport,
-  resolvePortfolioDates,
-  type PlacementPerformance,
-} from "../analytics/portfolio.js";
+import { buildPortfolioReport, resolvePortfolioDates } from "../analytics/portfolio.js";
 import {
   countRows,
   getLatestDeployment,
+  getPlacementCoverage,
+  getPlacementFirstSeen,
   listAlertsSent,
   listApiCallLog,
   listDeployments,
@@ -28,6 +26,7 @@ import {
   type DashboardRuntimeInfo,
 } from "./ops.js";
 import {
+  DEFAULT_TABLE_QUERY,
   renderAlertsPage,
   renderApiLogPage,
   renderChangesPage,
@@ -39,7 +38,9 @@ import {
   renderSiteDetailPage,
   renderSitesPage,
   renderStatusPage,
+  type PlacementDisplayRow,
   type SiteListRow,
+  type TableQuery,
 } from "./render.js";
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -148,14 +149,51 @@ function authenticateDashboard(
   return null;
 }
 
+function parseTableQuery(params: URLSearchParams): TableQuery {
+  const sortRaw = params.get("sort");
+  const sort: TableQuery["sort"] =
+    sortRaw === "revenue" || sortRaw === "impressions" || sortRaw === "cpm" || sortRaw === "ctr"
+      ? sortRaw
+      : DEFAULT_TABLE_QUERY.sort;
+  const dirRaw = params.get("dir");
+  const dir: TableQuery["dir"] = dirRaw === "asc" || dirRaw === "desc" ? dirRaw : DEFAULT_TABLE_QUERY.dir;
+  const trafficRaw = params.get("traffic");
+  const traffic: TableQuery["traffic"] =
+    trafficRaw === "all" || trafficRaw === "has" || trafficRaw === "none"
+      ? trafficRaw
+      : DEFAULT_TABLE_QUERY.traffic;
+  return { sort, dir, traffic };
+}
+
+function applyAutoRefresh(html: string, url: URL): string {
+  const raw = url.searchParams.get("refresh");
+  if (raw === null) return html;
+  const seconds = Number(raw);
+  if (!Number.isInteger(seconds) || seconds < 15 || seconds > 3600) return html;
+  return html.replace("</head>", `  <meta http-equiv="refresh" content="${seconds}">\n</head>`);
+}
+
 function withAccountPlacements(
   db: DatabaseSync,
   report: ReturnType<typeof buildPortfolioReport>,
+  now: Date,
 ): ReturnType<typeof buildPortfolioReport> {
   if (report.placementId !== undefined) return report;
   const existing = new Set(report.placements.map((placement) => placement.placementId));
   const domainTitles = new Map(listDomains(db).map((domain) => [domain.id, domain.title] as const));
-  const extras: PlacementPerformance[] = listPlacementsBasic(db)
+  const firstSeen = getPlacementFirstSeen(db);
+  const zeroTrafficDaysFor = (placementId: number): number | null => {
+    const seen = firstSeen.get(placementId);
+    if (!seen) return null;
+    const ms = Date.parse(seen);
+    if (!Number.isFinite(ms)) return null;
+    return Math.max(0, Math.floor((now.getTime() - ms) / 86_400_000));
+  };
+  const basePlacements: PlacementDisplayRow[] = report.placements.map((placement) => ({
+    ...placement,
+    zeroTrafficDays: zeroTrafficDaysFor(placement.placementId),
+  }));
+  const extras: PlacementDisplayRow[] = listPlacementsBasic(db)
     .filter((placement) => {
       if (report.domainId !== undefined && placement.domainId !== report.domainId) return false;
       return !existing.has(placement.id);
@@ -172,11 +210,11 @@ function withAccountPlacements(
       revenue: 0,
       revenueChangePct: null,
       impressionsChangePct: null,
+      zeroTrafficDays: zeroTrafficDaysFor(placement.id),
     }));
-  if (extras.length === 0) return report;
   return {
     ...report,
-    placements: [...report.placements, ...extras].sort(
+    placements: [...basePlacements, ...extras].sort(
       (a, b) =>
         b.revenue - a.revenue ||
         b.impressions - a.impressions ||
@@ -235,12 +273,22 @@ function buildSiteListRows(
       });
     }
   }
+  const coverageByDomainId = new Map(
+    getPlacementCoverage(db).map((coverage) => [coverage.domainId, coverage] as const),
+  );
   const result = [...rows.values()];
   for (const row of result) {
     const deployment = getLatestDeployment(db, row.domain);
     if (deployment) {
       row.lastDeploymentAt = deployment.checkedAt;
       row.lastDeploymentOk = deployment.ok;
+    }
+    if (row.domainId !== null) {
+      const coverage = coverageByDomainId.get(row.domainId);
+      if (coverage) {
+        row.placementsTotal = coverage.total;
+        row.placementsWithTraffic = coverage.withTraffic;
+      }
     }
   }
   return result.sort((a, b) => b.revenue - a.revenue || a.domain.localeCompare(b.domain));
@@ -372,8 +420,15 @@ export function createDashboardHandler(
       const url = new URL(req.url ?? "/", "http://localhost");
       const pathname = url.pathname;
       const range = parseRangeParams(url.searchParams, current);
+      const tableQuery = parseTableQuery(url.searchParams);
       const sendHtml = (status: number, html: string): void =>
-        send(res, req, status, "text/html; charset=utf-8", html);
+        send(
+          res,
+          req,
+          status,
+          "text/html; charset=utf-8",
+          status === 200 ? applyAutoRefresh(html, url) : html,
+        );
       const sendJson = (status: number, payload: unknown): void =>
         send(res, req, status, "application/json; charset=utf-8", JSON.stringify(payload));
       const rangeErrorPage = (message: string): void =>
@@ -501,13 +556,14 @@ export function createDashboardHandler(
       const displayDays = range.startDate !== undefined ? undefined : (range.days ?? 14);
 
       if (pathname === "/") {
-        const report = withAccountPlacements(db, buildReport());
+        const report = withAccountPlacements(db, buildReport(), current);
         sendHtml(
           200,
           renderOverviewPage(report, {
             ...(displayDays !== undefined ? { days: displayDays } : {}),
             generatedAt: current.toISOString(),
             runtime,
+            tableQuery,
             revenueTarget: buildRevenueTargetStatus(db, current),
             ...(runtime?.usdIdrRate !== undefined && runtime.usdIdrRate !== null
               ? { usdIdrRate: runtime.usdIdrRate }
@@ -566,9 +622,12 @@ export function createDashboardHandler(
         }
         const canonicalDomain = dbMatch?.title ?? domainName;
         // Unknown DB domains use -1 so the report stays scoped to zero rows.
-        const report = withAccountPlacements(db, buildReport(dbMatch?.id ?? -1));
+        const report = withAccountPlacements(db, buildReport(dbMatch?.id ?? -1), current);
         const deployment = getLatestDeployment(db, canonicalDomain) ?? null;
         const status = configStatus ?? report.sites[0]?.siteStatus;
+        const coverage = dbMatch
+          ? getPlacementCoverage(db).find((item) => item.domainId === dbMatch.id)
+          : undefined;
         sendHtml(
           200,
           renderSiteDetailPage({
@@ -579,6 +638,15 @@ export function createDashboardHandler(
             ...(displayDays !== undefined ? { days: displayDays } : {}),
             generatedAt: current.toISOString(),
             runtime,
+            tableQuery,
+            ...(coverage
+              ? {
+                  placementCoverage: {
+                    total: coverage.total,
+                    withTraffic: coverage.withTraffic,
+                  },
+                }
+              : {}),
           }),
         );
         return;
@@ -616,6 +684,7 @@ export function createDashboardHandler(
             ...(displayDays !== undefined ? { days: displayDays } : {}),
             generatedAt: current.toISOString(),
             runtime,
+            tableQuery,
           }),
         );
         return;

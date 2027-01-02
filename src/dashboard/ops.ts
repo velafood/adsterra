@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statfsSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AppConfig } from "../config.js";
@@ -101,6 +101,16 @@ export interface BackupStatus {
   offsiteStale: boolean;
 }
 
+export interface DiskUsageStatus {
+  path: string;
+  totalBytes: number;
+  freeBytes: number;
+  usedBytes: number;
+  usedPct: number;
+  freePct: number;
+  lowSpace: boolean;
+}
+
 /** Non-secret runtime configuration exposed read-only by the dashboard. */
 export interface DashboardRuntimeInfo {
   transport?: "live" | "fixture";
@@ -153,6 +163,7 @@ export interface OperationsStatusSnapshot {
   revenueTarget: RevenueTargetStatus;
   runtime: DashboardRuntimeInfo | null;
   backup: BackupStatus | null;
+  disk: DiskUsageStatus | null;
   health: HealthSummary;
 }
 
@@ -169,6 +180,30 @@ export function runtimeInfoFromConfig(config: AppConfig): DashboardRuntimeInfo {
     workerRetryDelayMs: config.workerRetryDelayMs,
     usdIdrRate: config.usdIdrRate ?? null,
   };
+}
+
+/** Reads filesystem usage for the dashboard disk-health panel (best-effort). */
+export function readDiskUsage(path = "/"): DiskUsageStatus | null {
+  try {
+    const stats = statfsSync(path);
+    const totalBytes = Number(stats.blocks) * Number(stats.bsize);
+    const freeBytes = Number(stats.bavail) * Number(stats.bsize);
+    if (!Number.isFinite(totalBytes) || totalBytes <= 0) return null;
+    const usedBytes = Math.max(0, totalBytes - freeBytes);
+    const usedPct = (usedBytes / totalBytes) * 100;
+    const freePct = (freeBytes / totalBytes) * 100;
+    return {
+      path,
+      totalBytes,
+      freeBytes,
+      usedBytes,
+      usedPct,
+      freePct,
+      lowSpace: freePct < 10 || freeBytes < 5 * 1024 * 1024 * 1024,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function readJsonObject(filePath: string): Record<string, unknown> | null {
@@ -320,8 +355,9 @@ function buildHealthSummary(input: {
   counts: OperationsStatusSnapshot["counts"];
   runtime: DashboardRuntimeInfo | null;
   backup: BackupStatus | null;
+  disk: DiskUsageStatus | null;
 }): HealthSummary {
-  const { now, jobs, tokenExpiry, apiSummary, counts, runtime, backup } = input;
+  const { now, jobs, tokenExpiry, apiSummary, counts, runtime, backup, disk } = input;
   const checks: HealthCheck[] = [];
 
   const failedJobs = jobs.filter((job) => job.lastStatus === "error");
@@ -417,6 +453,14 @@ function buildHealthSummary(input: {
     });
   }
 
+  if (disk?.lowSpace) {
+    checks.push({
+      key: "disk_low_space",
+      severity: "warning",
+      message: `Ruang disk ${disk.path} tinggal ${(disk.freeBytes / (1024 ** 3)).toFixed(1)} GB (${disk.freePct.toFixed(1)}%).`,
+    });
+  }
+
   if (backup) {
     if (!backup.lastBackup) {
       checks.push({
@@ -479,6 +523,7 @@ export function buildStatusSnapshot(
   now: Date = new Date(),
   runtime: DashboardRuntimeInfo | null = null,
   backup: BackupStatus | null = null,
+  disk: DiskUsageStatus | null = readDiskUsage("/"),
 ): OperationsStatusSnapshot {
   const jobs = mergeJobRuns(listJobRuns(db));
   const jobSummary = {
@@ -510,6 +555,7 @@ export function buildStatusSnapshot(
     counts,
     runtime,
     backup,
+    disk,
   });
 
   return {
@@ -527,6 +573,7 @@ export function buildStatusSnapshot(
     revenueTarget,
     runtime,
     backup,
+    disk,
     health,
   };
 }

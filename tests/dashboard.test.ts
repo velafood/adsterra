@@ -27,6 +27,7 @@ import {
   renderTrendChart,
   type SiteListRow,
 } from "../src/dashboard/render.js";
+import { buildStatusSnapshot } from "../src/dashboard/ops.js";
 import {
   resolveDashboardAuth,
   startDashboardServer,
@@ -462,6 +463,7 @@ describe("dashboard HTTP server", () => {
     expect(statusHtml).toContain("terkonfigurasi");
     expect(statusHtml).toContain("22:00-07:00");
     expect(statusHtml).toContain("Proyeksi akhir bulan (run-rate)");
+    expect(statusHtml).toContain("Disk VPS");
     expect(statusHtml).toContain("di bawah target");
     expect(statusHtml).toContain("Estimasi kurs Rp 16.000/USD");
     expect(statusHtml).toMatch(/Rp 1\.991\.\d{3}/);
@@ -768,6 +770,8 @@ describe("dashboard HTTP server", () => {
     try {
       const statusHtml = await (await fetch(`${backupServer.url}/status`)).text();
       expect(statusHtml).toContain("Backup & Restore");
+      expect(statusHtml).toContain("Disk VPS");
+      expect(statusHtml).toContain("Path: /");
       expect(statusHtml).toContain("adsterra-20270101T234833Z.db.gz");
       expect(statusHtml).toContain("16.0 KB");
       expect(statusHtml).toContain("domains=1,placements=4");
@@ -793,12 +797,12 @@ describe("dashboard HTTP server", () => {
     }
   });
 
-  it("shows all account placements including zero traffic", async () => {
+  it("shows all account placements including zero traffic age and coverage", async () => {
     const db = openDatabase(":memory:");
     upsertDomains(
       db,
       [{ id: 11104450, title: "example-tech.com" }],
-      "2026-12-27T00:00:00.000Z",
+      "2026-12-20T00:00:00.000Z",
     );
     upsertPlacements(
       db,
@@ -806,7 +810,7 @@ describe("dashboard HTTP server", () => {
         { id: 34895644, domain_id: 11104450, title: "Popunder_1" },
         { id: 99990001, domain_id: 11104450, title: "ZeroTraffic_1" },
       ],
-      "2026-12-27T00:00:00.000Z",
+      "2026-12-20T00:00:00.000Z",
     );
     const placementServer = await startDashboardServer({
       db,
@@ -818,14 +822,24 @@ describe("dashboard HTTP server", () => {
       const overview = await (await fetch(`${placementServer.url}/`)).text();
       expect(overview).toContain("Popunder_1");
       expect(overview).toContain("ZeroTraffic_1");
-      expect(overview).toContain("belum ada traffic");
+      expect(overview).toContain("belum ada traffic · terdaftar 7 hari");
       expect(overview).toContain('href="/placements/99990001"');
+      expect(overview).toContain("table-controls");
+
+      const filtered = await (await fetch(`${placementServer.url}/?traffic=has`)).text();
+      expect(filtered).not.toContain("ZeroTraffic_1");
+      expect(filtered).toContain("Belum ada data placement");
+
+      const sites = await (await fetch(`${placementServer.url}/sites`)).text();
+      expect(sites).toContain("0/2 traffic");
 
       const detail = await fetch(`${placementServer.url}/sites/example-tech.com`);
       expect(detail.status).toBe(200);
       const detailHtml = await detail.text();
       expect(detailHtml).toContain("ZeroTraffic_1");
-      expect(detailHtml).toContain("belum ada traffic");
+      expect(detailHtml).toContain("belum ada traffic · terdaftar 7 hari");
+      expect(detailHtml).toContain("0/2 traffic");
+      expect(detailHtml).toContain("2 placement · 0 sudah traffic · 2 belum");
 
       const placement = await fetch(`${placementServer.url}/placements/99990001`);
       expect(placement.status).toBe(200);
@@ -836,6 +850,48 @@ describe("dashboard HTTP server", () => {
       await placementServer.close();
       db.close();
     }
+  });
+
+  it("gives a low-disk-space health warning when free space is below thresholds", () => {
+    const snapshot = buildStatusSnapshot(db, NOW, null, null, {
+      path: "/",
+      totalBytes: 100 * 1024 ** 3,
+      freeBytes: 4 * 1024 ** 3,
+      usedBytes: 96 * 1024 ** 3,
+      usedPct: 96,
+      freePct: 4,
+      lowSpace: true,
+    });
+    expect(snapshot.disk).toMatchObject({ path: "/", lowSpace: true });
+    expect(snapshot.health.checks.map((check) => check.key)).toContain("disk_low_space");
+  });
+
+  it("sorts tables with GET params and supports optional auto-refresh", async () => {
+    const api = (await (
+      await fetch(`${server.url}/api/portfolio?start=2026-12-20&end=2026-12-26`)
+    ).json()) as PortfolioReport;
+    const expectedIds = [...api.placements]
+      .sort((a, b) => a.cpm - b.cpm || b.revenue - a.revenue)
+      .slice(0, 10)
+      .map((placement) => String(placement.placementId));
+    const sortedHtml = await (
+      await fetch(
+        `${server.url}/?start=2026-12-20&end=2026-12-26&sort=cpm&dir=asc`,
+      )
+    ).text();
+    const renderedIds = [...sortedHtml.matchAll(/href="\/placements\/(\d+)"/g)].map(
+      (match) => match[1]!,
+    );
+    expect(renderedIds.slice(0, expectedIds.length)).toEqual(expectedIds);
+    expect(sortedHtml).toContain("table-controls");
+    expect(sortedHtml).toContain("sort=cpm");
+
+    const refreshed = await (await fetch(`${server.url}/status?refresh=60`)).text();
+    expect(refreshed).toContain('<meta http-equiv="refresh" content="60">');
+    const normal = await (await fetch(`${server.url}/status`)).text();
+    expect(normal).not.toContain('http-equiv="refresh"');
+    const invalidRefresh = await (await fetch(`${server.url}/status?refresh=5`)).text();
+    expect(invalidRefresh).not.toContain('http-equiv="refresh"');
   });
 
   it("shows site build manifest status in readiness", async () => {

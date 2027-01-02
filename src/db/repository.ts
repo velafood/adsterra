@@ -149,6 +149,43 @@ export function listPlacementsBasic(
   }));
 }
 
+export function getPlacementFirstSeen(db: DatabaseSync): Map<number, string> {
+  const rows = db
+    .prepare("SELECT placement_id, first_seen FROM placements ORDER BY placement_id")
+    .all() as Array<{ placement_id: number; first_seen: string }>;
+  return new Map(rows.map((row) => [Number(row.placement_id), row.first_seen]));
+}
+
+export interface PlacementCoverageRow {
+  domainId: number;
+  total: number;
+  withTraffic: number;
+}
+
+/** Per-domain placement count and how many have ever recorded canonical traffic. */
+export function getPlacementCoverage(db: DatabaseSync): PlacementCoverageRow[] {
+  const rows = db
+    .prepare(
+      `SELECT
+         p.domain_id AS domainId,
+         COUNT(*) AS total,
+         SUM(CASE WHEN t.placement_id IS NULL THEN 0 ELSE 1 END) AS withTraffic
+       FROM placements p
+       LEFT JOIN (
+         SELECT DISTINCT placement_id FROM stats_daily
+         WHERE sub_id = '' AND (impressions > 0 OR clicks > 0 OR revenue > 0)
+       ) t ON t.placement_id = p.placement_id
+       GROUP BY p.domain_id
+       ORDER BY p.domain_id`,
+    )
+    .all() as Array<{ domainId: number; total: number; withTraffic: number }>;
+  return rows.map((row) => ({
+    domainId: Number(row.domainId),
+    total: Number(row.total),
+    withTraffic: Number(row.withTraffic),
+  }));
+}
+
 export function listSmartLinkIds(db: DatabaseSync): number[] {
   const rows = db
     .prepare("SELECT smartlink_id FROM smartlinks ORDER BY smartlink_id")

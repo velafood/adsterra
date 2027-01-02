@@ -88,6 +88,7 @@ tr:last-child td { border-bottom:none; }
 .next-action { white-space:normal; max-width:360px; font-size:.85rem; }
 .wrap-cell { white-space:normal; word-break:break-word; max-width:520px; font-size:.82rem; }
 .small { font-size:.84rem; }
+.table-controls { margin-bottom:.5rem; display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; }
 .progress { height:10px; background:var(--chip); border-radius:999px; overflow:hidden; margin:.45rem 0 .25rem; }
 .progress > span { display:block; height:100%; background:var(--accent); }
 .mode-badge { font-size:.7rem; font-weight:700; letter-spacing:.04em; padding:.15rem .5rem; border-radius:999px; border:1px solid var(--border); }
@@ -386,7 +387,7 @@ export function renderSiteTable(sites: PortfolioReport["sites"]): string {
 }
 
 export function renderPlacementTable(
-  placements: PortfolioReport["placements"],
+  placements: PlacementDisplayRow[],
   opts: { showDomain?: boolean } = {},
 ): string {
   if (placements.length === 0) return `<p class="empty">Belum ada data placement pada rentang ini.</p>`;
@@ -395,8 +396,14 @@ export function renderPlacementTable(
     .map((placement) => {
       const noTraffic =
         placement.impressions === 0 && placement.clicks === 0 && placement.revenue === 0;
+      const ageText =
+        placement.zeroTrafficDays === undefined || placement.zeroTrafficDays === null
+          ? ""
+          : placement.zeroTrafficDays <= 0
+            ? " · baru terdaftar"
+            : ` · terdaftar ${placement.zeroTrafficDays} hari`;
       return `<tr>
-        <td><a href="/placements/${encodeURIComponent(String(placement.placementId))}">${esc(placement.placementTitle)}</a>${noTraffic ? ` <span class="badge badge-never">belum ada traffic</span>` : ""}</td>
+        <td><a href="/placements/${encodeURIComponent(String(placement.placementId))}">${esc(placement.placementTitle)}</a>${noTraffic ? ` <span class="badge badge-never">belum ada traffic${esc(ageText)}</span>` : ""}</td>
         ${showDomain ? `<td>${esc(placement.domain)}</td>` : ""}
         <td>${esc(placement.slot ?? "-")}</td>
         <td class="num">${fmtUsd(placement.revenue)}</td>
@@ -476,8 +483,15 @@ export function renderOverviewPage(
     revenueTarget?: RevenueTargetStatus;
     usdIdrRate?: number | null;
     runtime?: DashboardRuntimeInfo | null;
+    tableQuery?: TableQuery;
   } = {},
 ): string {
+  const tableQuery = opts.tableQuery ?? DEFAULT_TABLE_QUERY;
+  const placementRows = sortMetricRows(
+    filterPlacementTraffic(report.placements, tableQuery.traffic),
+    tableQuery,
+  );
+  const countryRows = sortMetricRows(report.countries, tableQuery);
   const targetBlock =
     opts.revenueTarget &&
     (opts.revenueTarget.configuredTargetUsd !== null ||
@@ -510,11 +524,11 @@ export function renderOverviewPage(
     <div class="grid-2">
       <div>
         <h2>Negara Teratas</h2>
-        <div class="panel">${renderCountryTable(report.countries.slice(0, 10))}</div>
+        <div class="panel">${tableControlsHtml(report.period, "/", tableQuery)}${renderCountryTable(countryRows.slice(0, 10))}</div>
       </div>
       <div>
         <h2>Placement Teratas</h2>
-        <div class="panel">${renderPlacementTable(report.placements.slice(0, 10))}</div>
+        <div class="panel">${tableControlsHtml(report.period, "/", tableQuery, { includeTraffic: true })}${renderPlacementTable(placementRows.slice(0, 10))}</div>
       </div>
     </div>
     <h2>Placement Sub ID</h2>
@@ -538,8 +552,104 @@ export interface SiteListRow {
   cpm: number;
   ctr: number;
   revenueChangePct: number | null;
+  placementsTotal?: number;
+  placementsWithTraffic?: number;
   lastDeploymentAt?: string;
   lastDeploymentOk?: boolean;
+}
+
+export type PlacementDisplayRow = PortfolioReport["placements"][number] & {
+  zeroTrafficDays?: number | null;
+};
+
+export type TableSortField = "revenue" | "impressions" | "cpm" | "ctr";
+
+export interface TableQuery {
+  sort: TableSortField;
+  dir: "asc" | "desc";
+  traffic: "all" | "has" | "none";
+}
+
+export const DEFAULT_TABLE_QUERY: TableQuery = {
+  sort: "revenue",
+  dir: "desc",
+  traffic: "all",
+};
+
+type MetricSortRow = {
+  revenue: number;
+  impressions: number;
+  clicks: number;
+  cpm: number;
+  ctr: number;
+};
+
+function sortMetricRows<T extends MetricSortRow>(rows: T[], query: TableQuery): T[] {
+  const direction = query.dir === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const key = query.sort;
+    const diff = (a[key] - b[key]) * direction;
+    return diff !== 0 ? diff : b.revenue - a.revenue;
+  });
+}
+
+function filterPlacementTraffic(
+  rows: PlacementDisplayRow[],
+  traffic: TableQuery["traffic"],
+): PlacementDisplayRow[] {
+  if (traffic === "all") return rows;
+  return rows.filter((row) => {
+    const hasTraffic = row.impressions > 0 || row.clicks > 0 || row.revenue > 0;
+    return traffic === "has" ? hasTraffic : !hasTraffic;
+  });
+}
+
+function tableControlsHtml(
+  period: Period,
+  basePath: string,
+  query: TableQuery,
+  opts: { includeTraffic?: boolean } = {},
+): string {
+  const hrefFor = (override: Partial<TableQuery>): string => {
+    const next = { ...query, ...override };
+    const params = new URLSearchParams({
+      start: period.startDate,
+      end: period.endDate,
+      sort: next.sort,
+      dir: next.dir,
+    });
+    if (next.traffic !== "all") params.set("traffic", next.traffic);
+    return esc(`${basePath}?${params.toString()}`);
+  };
+  const sortFields: Array<[TableSortField, string]> = [
+    ["revenue", "Revenue"],
+    ["impressions", "Impressions"],
+    ["cpm", "CPM"],
+    ["ctr", "CTR"],
+  ];
+  const sortLinks = sortFields
+    .map(([field, label]) => {
+      const active = query.sort === field;
+      const nextDir = active && query.dir === "desc" ? "asc" : "desc";
+      const arrow = active ? (query.dir === "desc" ? " ▼" : " ▲") : "";
+      return `<a class="${active ? "active" : ""}" href="${hrefFor({ sort: field, dir: nextDir })}">${label}${arrow}</a>`;
+    })
+    .join(" ");
+  const trafficLinks = opts.includeTraffic
+    ? (
+        [
+          ["all", "Semua"],
+          ["has", "Ada traffic"],
+          ["none", "Belum ada traffic"],
+        ] as Array<[TableQuery["traffic"], string]>
+      )
+        .map(
+          ([mode, label]) =>
+            `<a class="${query.traffic === mode ? "active" : ""}" href="${hrefFor({ traffic: mode })}">${label}</a>`,
+        )
+        .join(" ")
+    : "";
+  return `<div class="small table-controls"><span class="range-links">Urut: ${sortLinks}</span>${trafficLinks ? ` <span class="range-links">Traffic: ${trafficLinks}</span>` : ""}</div>`;
 }
 
 export function renderSitesPage(
@@ -553,10 +663,15 @@ export function renderSitesPage(
         row.lastDeploymentAt === undefined
           ? `<span class="change-flat">—</span>`
           : `<span class="badge badge-${row.lastDeploymentOk ? "passed" : "failed"}">${row.lastDeploymentOk ? "✅ passed" : "❌ failed"}</span> <span class="empty">${esc(row.lastDeploymentAt.slice(0, 16).replace("T", " "))}</span>`;
+      const coverage =
+        row.placementsTotal !== undefined && row.placementsTotal > 0
+          ? `<span class="badge badge-${row.placementsWithTraffic === row.placementsTotal ? "active" : "warning"}">${row.placementsWithTraffic ?? 0}/${row.placementsTotal} traffic</span>`
+          : `<span class="change-flat">—</span>`;
       return `<tr>
         <td><a href="/sites/${encodeURIComponent(row.domain)}">${esc(row.domain)}</a></td>
         <td>${statusBadge(row.siteStatus, "-")}</td>
         <td class="num">${row.domainId ?? "-"}</td>
+        <td>${coverage}</td>
         <td class="num">${fmtUsd(row.revenue)}</td>
         <td class="num">${changeCell(row.revenueChangePct)}</td>
         <td class="num">${fmtInt(row.impressions)}</td>
@@ -582,7 +697,7 @@ export function renderSitesPage(
         rows.length === 0
           ? `<p class="empty">Belum ada situs.</p>`
           : `<div class="table-wrap"><table>
-              <thead><tr><th>Domain</th><th>Status</th><th class="num">Domain ID</th><th class="num">Revenue</th><th class="num">Δ Revenue</th><th class="num">Impressions</th><th class="num">CPM</th><th>Verifikasi Deploy Terakhir</th></tr></thead>
+              <thead><tr><th>Domain</th><th>Status</th><th class="num">Domain ID</th><th>Placements</th><th class="num">Revenue</th><th class="num">Δ Revenue</th><th class="num">Impressions</th><th class="num">CPM</th><th>Verifikasi Deploy Terakhir</th></tr></thead>
               <tbody>${tableRows}</tbody>
             </table></div>`
       }
@@ -605,8 +720,20 @@ export function renderSiteDetailPage(opts: {
   days?: number;
   generatedAt?: string;
   runtime?: DashboardRuntimeInfo | null;
+  tableQuery?: TableQuery;
+  placementCoverage?: { total: number; withTraffic: number };
 }): string {
   const { report, deployment } = opts;
+  const tableQuery = opts.tableQuery ?? DEFAULT_TABLE_QUERY;
+  const basePath = `/sites/${encodeURIComponent(opts.domain)}`;
+  const placementRows = sortMetricRows(
+    filterPlacementTraffic(report.placements, tableQuery.traffic),
+    tableQuery,
+  );
+  const countryRows = sortMetricRows(report.countries, tableQuery);
+  const coverageBadge = opts.placementCoverage
+    ? `<span class="badge badge-${opts.placementCoverage.total > 0 && opts.placementCoverage.withTraffic === opts.placementCoverage.total ? "active" : "warning"}">${opts.placementCoverage.withTraffic}/${opts.placementCoverage.total} traffic</span> <span class="empty small">${opts.placementCoverage.total} placement · ${opts.placementCoverage.withTraffic} sudah traffic · ${opts.placementCoverage.total - opts.placementCoverage.withTraffic} belum</span>`
+    : "";
   const deploymentBlock = deployment
     ? `<div class="panel">
         <span class="badge badge-${deployment.ok ? "passed" : "failed"}">${deployment.ok ? "✅ passed" : "❌ failed"}</span>
@@ -635,12 +762,12 @@ export function renderSiteDetailPage(opts: {
     <div class="panel">${renderTrendChart(report.daily)}</div>
     <h2>Rekomendasi</h2>
     <div class="panel">${renderRecommendations(report.recommendations)}</div>
-    <h2>Placements</h2>
-    <div class="panel">${renderPlacementTable(report.placements, { showDomain: false })}</div>
+    <h2>Placements ${coverageBadge}</h2>
+    <div class="panel">${tableControlsHtml(report.period, basePath, tableQuery, { includeTraffic: true })}${renderPlacementTable(placementRows, { showDomain: false })}</div>
     <div class="grid-2">
       <div>
         <h2>Negara</h2>
-        <div class="panel">${renderCountryTable(report.countries.slice(0, 10))}</div>
+        <div class="panel">${tableControlsHtml(report.period, basePath, tableQuery)}${renderCountryTable(countryRows.slice(0, 10))}</div>
       </div>
       <div>
         <h2>Placement Sub ID</h2>
@@ -809,6 +936,11 @@ export function renderStatusPage(
           .join("")}</ul></div>`;
 
   const backupPanel = renderBackupStatus(snapshot.backup);
+  const diskPanel = snapshot.disk
+    ? `<p class="small">Terpakai <strong>${fmtBytes(snapshot.disk.usedBytes)}</strong> dari <strong>${fmtBytes(snapshot.disk.totalBytes)}</strong> · sisa <strong>${fmtBytes(snapshot.disk.freeBytes)}</strong> (${snapshot.disk.freePct.toFixed(1)}%)${snapshot.disk.lowSpace ? ` <span class="badge badge-warning">low space</span>` : ""}</p>
+      <div class="progress"><span style="width:${snapshot.disk.usedPct.toFixed(1)}%"></span></div>
+      <p class="empty">Path: ${esc(snapshot.disk.path)}</p>`
+    : `<p class="empty">Informasi disk tidak tersedia.</p>`;
 
   const runtimePanel = snapshot.runtime
     ? `<div class="table-wrap"><table><tbody>
@@ -872,6 +1004,8 @@ export function renderStatusPage(
     <div class="panel">${runtimePanel}</div>
     <h2>Backup & Restore</h2>
     <div class="panel">${backupPanel}</div>
+    <h2>Disk VPS</h2>
+    <div class="panel">${diskPanel}</div>
     <h2>Panggilan API Terbaru</h2>
     <div class="panel">
       ${
@@ -1137,9 +1271,12 @@ export function renderPlacementDetailPage(opts: {
   days?: number;
   generatedAt?: string;
   runtime?: DashboardRuntimeInfo | null;
+  tableQuery?: TableQuery;
 }): string {
   const { report } = opts;
   const base = `/placements/${encodeURIComponent(String(opts.placementId))}`;
+  const tableQuery = opts.tableQuery ?? DEFAULT_TABLE_QUERY;
+  const countryRows = sortMetricRows(report.countries, tableQuery);
   const domainLink = opts.domain
     ? ` · domain <a href="/sites/${encodeURIComponent(opts.domain)}">${esc(opts.domain)}</a>`
     : "";
@@ -1168,7 +1305,7 @@ export function renderPlacementDetailPage(opts: {
     <div class="grid-2">
       <div>
         <h2>Negara</h2>
-        <div class="panel">${renderCountryTable(report.countries.slice(0, 10))}</div>
+        <div class="panel">${tableControlsHtml(report.period, base, tableQuery)}${renderCountryTable(countryRows.slice(0, 10))}</div>
       </div>
       <div>
         <h2>Placement Sub ID</h2>

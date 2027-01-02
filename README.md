@@ -85,15 +85,15 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 
 | Route | Isi |
 |---|---|
-| `/` | Overview: KPI (revenue, impressions, clicks, CTR, CPM + perubahan vs periode sebelumnya), grafik revenue harian, proyeksi 7 hari (moving average), rekomendasi, tabel situs, top countries, top placements, top sub-id. Form rentang tanggal GET + query `?days=7|14|30|90` atau `?start=YYYY-MM-DD&end=YYYY-MM-DD` |
-| `/sites` | Semua situs (akun Adsterra + folder `sites/`), status, revenue, perubahan, verifikasi deploy terakhir |
-| `/sites/<domain>` | Detail satu situs: KPI, tren, rekomendasi, placements, negara, sub-id, verifikasi deploy terakhir |
+| `/` | Overview: KPI (revenue, impressions, clicks, CTR, CPM + perubahan vs periode sebelumnya), grafik revenue harian, proyeksi 7 hari (moving average), rekomendasi, tabel situs, top countries, top placements, top sub-id. Form rentang tanggal GET + query `?days=7|14|30|90` atau `?start=YYYY-MM-DD&end=YYYY-MM-DD`; sort/filter tabel `?sort=revenue|impressions|cpm|ctr&dir=asc|desc&traffic=all|has|none` |
+| `/sites` | Semua situs (akun Adsterra + folder `sites/`), status, coverage placement (`X/Y traffic`), revenue, perubahan, verifikasi deploy terakhir |
+| `/sites/<domain>` | Detail satu situs: KPI, tren, rekomendasi, placements (termasuk 0 traffic + umur terdaftar), coverage placement, negara, sub-id, verifikasi deploy terakhir |
 | `/placements/<id>` | Drill-down satu placement: KPI, tren, proyeksi, rekomendasi, negara, sub-id |
 | `/readiness` | Action center situs dari folder `sites/`: checklist config, domainId, placement/snippet, konten, deployUrl, verifikasi, dan langkah manual berikutnya |
 | `/deployments` | Riwayat verifikasi deploy (tabel `deployments`) |
 | `/alerts` | Riwayat alert terkirim (`alerts_sent`) |
 | `/changes` | Riwayat perubahan inventory (`inventory_changes`) |
-| `/status` | Operasional: health warning (job error, sync stale, token expiry, error API 401/403, belum ada domain, backup lokal/verifikasi/offsite), runtime info non-rahasia (transport live/fixture, API key terkonfigurasi ya/tidak, Telegram, quiet hours, concurrency, kurs USD/IDR), status 7 job worker, lease, token expiry, ringkasan API 24 jam, freshness data, progres target revenue bulanan (`monthly_revenue_target_usd`) + proyeksi akhir bulan run-rate + estimasi IDR opsional (`USD_IDR_RATE`), status Backup & Restore (backup lokal terakhir, verifikasi, upload offsite R2) |
+| `/status` | Operasional: health warning (job error, sync stale, token expiry, error API 401/403, belum ada domain, backup lokal/verifikasi/offsite, disk VPS low space), runtime info non-rahasia (transport live/fixture, API key terkonfigurasi ya/tidak, Telegram, quiet hours, concurrency, kurs USD/IDR), status 7 job worker, lease, token expiry, ringkasan API 24 jam, freshness data, progres target revenue bulanan (`monthly_revenue_target_usd`) + proyeksi akhir bulan run-rate + estimasi IDR opsional (`USD_IDR_RATE`), status Backup & Restore (backup lokal terakhir, verifikasi, upload offsite R2), pemakaian disk VPS |
 | `/api-log` | Audit log panggilan API (`?errors=1` untuk hanya error) |
 | `/api/health` | JSON status server & jumlah baris DB |
 | `/api/status` | JSON snapshot operasional (jobs, locks, token, API summary, counts, target, runtime, health) |
@@ -106,6 +106,8 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 Keamanan: read-only (hanya GET/HEAD), bind default `127.0.0.1`, security headers + CSP tanpa JS, opsional **Basic Auth multi-user** via `DASHBOARD_USERS` (format `user1:pass1,user2:pass2`; meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD` legacy; flag `--no-auth` untuk menonaktifkan), plus **rate limit percobaan login gagal per user** (default 10 kegagalan / 5 menit → lockout 5 menit, HTTP 429 + `Retry-After`). Untuk akses publik gunakan reverse proxy (Nginx/Caddy) + HTTPS; untuk akses internal 3 user direkomendasikan Tailscale Serve.
 
 **LIVE vs DEMO:** topbar menampilkan badge `LIVE` atau `DEMO/FIXTURE` sesuai transport runtime; mode fixture menampilkan banner peringatan. Situs dengan `demo: true` di `site.config.json` (`sites/example-*`) disembunyikan dari `/sites` dan `/readiness` saat dashboard live, sehingga data contoh tidak tercampur dengan akun Adsterra asli; mode fixture/static Pages tetap menampilkannya dengan badge `DEMO`.
+
+**Auto-refresh opsional:** tambahkan `?refresh=60` (bilangan bulat 15–3600 detik) pada URL halaman live untuk menyisipkan `<meta http-equiv="refresh">`; nonaktif secara default.
 
 ### Rekomendasi optimasi (rule-based, `src/analytics/recommendations.ts`)
 | Rule | Pemicu (default) | Prioritas |

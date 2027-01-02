@@ -95,7 +95,8 @@ export function rewriteDashboardLinks(html: string, rawBasePath: string): string
 export function stripDashboardForms(html: string): string {
   return html
     .replace(/<form class="range-form"[\s\S]*?<\/form>/g, "")
-    .replace(/<div class="small csv-export">[\s\S]*?<\/div>/g, "");
+    .replace(/<div class="small csv-export">[\s\S]*?<\/div>/g, "")
+    .replace(/<div class="small table-controls">[\s\S]*?<\/div>/g, "");
 }
 
 function injectNotice(html: string, notice: string | undefined): string {

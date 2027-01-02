@@ -158,3 +158,20 @@ Catatan kronologis perubahan besar agar konteks dan keputusan mudah dilacak. Det
 3. [ ] **Per-user auth lanjutan** — multi-user Basic Auth sudah selesai; session/audit/Supabase Auth opsional bila nanti dibutuhkan.
 4. [ ] **Skala besar (tunda)** — Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
 - Verifikasi: `npm run typecheck`, **232 test**, `npm run build`, `bash -n deploy/*.sh`, CI workflow.
+
+## 2027-01-02 — Dashboard polish (disk health, umur 0 traffic, sort/filter, auto-refresh)
+
+- **Disk/VPS health**: `readDiskUsage("/")` (via `statfsSync`) masuk `/api/status` + `/status`; panel **Disk VPS** menampilkan used/total/free, persentase, progress bar, dan health warning `disk_low_space` bila free <10% atau <5 GB.
+- **Umur placement 0 traffic**: `getPlacementFirstSeen` + `withAccountPlacements` menghitung `zeroTrafficDays`; badge menjadi `belum ada traffic · terdaftar X hari` (atau `baru terdaftar`).
+- **Coverage per domain**: repository `getPlacementCoverage` menghitung placement total vs yang pernah punya traffic kanonik; `/sites` menambah kolom `Placements` (`X/Y traffic`) dan detail situs menampilkan `total placement · sudah traffic · belum`.
+- **Sort/filter GET**: tabel placement/negara di Overview, Site Detail, dan Placement Detail bisa diurutkan via `?sort=revenue|impressions|cpm|ctr&dir=asc|desc`; tabel placement bisa difilter `?traffic=all|has|none`. Kontrol berupa link GET tanpa JS dan di-strip dari snapshot statis GitHub Pages.
+- **Auto-refresh opsional**: query `?refresh=N` (15–3600 detik) menyisipkan `<meta http-equiv="refresh" content="N">` pada respons HTML 200; default nonaktif.
+- Test ditambahkan untuk disk low-space warning, umur 0 traffic + coverage, sort GET, filter traffic, dan auto-refresh.
+- Dokumentasi diperbarui: `README.md`, `docs/architecture.md`, `docs/implementation-history.md`.
+
+### Backlog terkini
+1. [x] **Dashboard polish** — selesai (disk health, umur 0 traffic, coverage, sort/filter, auto-refresh).
+2. [ ] **Backup offsite R2** — kode/timer siap; aktif setelah `rclone` dipasang dan `R2_*` diisi di `.env`.
+3. [ ] **Per-user auth lanjutan** — multi-user Basic Auth sudah aktif opsional; session/audit/Supabase Auth bila dibutuhkan.
+4. [ ] **Skala besar (tunda)** — Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
+- Verifikasi: `npm run typecheck`, **234 test**, `npm run build`, export statis demo, restart dashboard VPS.
