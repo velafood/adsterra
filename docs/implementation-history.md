@@ -227,8 +227,8 @@ Catatan kronologis perubahan besar agar konteks dan keputusan mudah dilacak. Det
 - Dokumentasi diperbarui: `README.md`, `docs/architecture.md`, `docs/tailscale-dashboard-access.md`, `AGENTS.md`, `docs/implementation-history.md`.
 
 ### Backlog terkini
-1. [ ] **Isi 3 akun + TOTP + session secret di `.env`** (saat verifikasi terakhir ketiga key di `.env` VPS masih kosong), restart dashboard, uji login MFA.
+1. [x] **Isi 3 akun + TOTP + session secret di `.env`** — aktif 2 Jan 2027: akun `admin`, `dayat`, `vela`; `DASHBOARD_USERS` (dipindahkan dari baris `DASHBOARD_USER` yang salah tempat), `DASHBOARD_TOTP_SECRETS`, `DASHBOARD_SESSION_SECRET` terisi; `adsterra-dashboard` restart; login MFA terverifikasi untuk ketiga user, Basic Auth bypass 401. Enrollment Google Authenticator ditulis ke `data/mfa-enrollments.txt` (mode 600, gitignored; hapus setelah semua akun diimpor).
 2. [ ] **Backup offsite R2** — kode/timer siap; aktif setelah `rclone` dipasang dan `R2_*` diisi.
 3. [ ] **Monthly report / site factory lanjutan** — opsional.
 4. [ ] **Skala besar (tunda)** — Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
-- Verifikasi: `npm run typecheck`, **246 test**, `npm run build`, restart dashboard VPS.
+- Verifikasi: `npm run typecheck`, **246 test**, `npm run build`, login MFA 3 user live.
