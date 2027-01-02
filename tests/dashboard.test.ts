@@ -7,12 +7,16 @@ import {
 } from "../src/analytics/portfolio.js";
 import { openDatabase } from "../src/db/database.js";
 import {
+  countAuthFailuresSince,
   insertApiCallLog,
   insertDeployment,
+  listActiveDashboardSessions,
+  listAuthEvents,
   markAlertsSent,
   recordInventoryChanges,
   recordJobFailure,
   recordJobSuccess,
+  revokeDashboardSessionsForUser,
   setKv,
   upsertDomains,
   upsertPlacements,
@@ -1184,6 +1188,96 @@ describe("dashboard HTTP server", () => {
       expect(lockedGood.status).toBe(429);
     } finally {
       await expiringServer.close();
+    }
+  });
+
+  it("revokes MFA sessions per user and records auth audit events", async () => {
+    const secretAlice = generateTotpSecret();
+    const secretBob = generateTotpSecret();
+    const clock = NOW.getTime();
+    const auditServer = await startDashboardServer({
+      db,
+      port: 0,
+      now: () => new Date(clock),
+      auth: {
+        users: [
+          { username: "alice", password: "a-pass" },
+          { username: "bob", password: "b-pass" },
+        ],
+        totpSecrets: { alice: secretAlice, bob: secretBob },
+        sessionSecret: "audit-secret",
+        sessionTtlMs: 60_000,
+      },
+    });
+    try {
+      const login = async (username: string, password: string, secret: string) => {
+        const res = await fetch(`${auditServer.url}/login`, {
+          method: "POST",
+          redirect: "manual",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            username,
+            password,
+            totp: generateTotpCode(secret, clock),
+            next: "/",
+          }).toString(),
+        });
+        expect(res.status).toBe(303);
+        return (res.headers.get("set-cookie") ?? "").split(";")[0]!;
+      };
+      const aliceCookie = await login("alice", "a-pass", secretAlice);
+      const bobCookie = await login("bob", "b-pass", secretBob);
+      const active = listActiveDashboardSessions(db, new Date(clock).toISOString());
+      expect(active.filter((session) => session.username === "alice").length).toBeGreaterThan(0);
+      expect(active.filter((session) => session.username === "bob").length).toBeGreaterThan(0);
+      expect(
+        listAuthEvents(db, 20).some(
+          (event) => event.username === "alice" && event.event === "login_success",
+        ),
+      ).toBe(true);
+
+      const bad = await fetch(`${auditServer.url}/login`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          username: "alice",
+          password: "wrong",
+          totp: "000000",
+          next: "/",
+        }).toString(),
+      });
+      expect(bad.status).toBe(401);
+      expect(
+        listAuthEvents(db, 20).some(
+          (event) => event.username === "alice" && event.event === "login_failure",
+        ),
+      ).toBe(true);
+      expect(countAuthFailuresSince(db, "2026-12-27T00:00:00.000Z")).toBeGreaterThanOrEqual(1);
+
+      const revoked = revokeDashboardSessionsForUser(db, "alice", new Date(clock).toISOString());
+      expect(revoked).toBeGreaterThan(0);
+      expect(
+        (await fetch(`${auditServer.url}/api/health`, { headers: { cookie: aliceCookie } })).status,
+      ).toBe(401);
+      expect(
+        (await fetch(`${auditServer.url}/api/health`, { headers: { cookie: bobCookie } })).status,
+      ).toBe(200);
+
+      const logout = await fetch(`${auditServer.url}/logout`, {
+        headers: { cookie: bobCookie },
+        redirect: "manual",
+      });
+      expect(logout.status).toBe(303);
+      expect(
+        (await fetch(`${auditServer.url}/api/health`, { headers: { cookie: bobCookie } })).status,
+      ).toBe(401);
+      expect(
+        listAuthEvents(db, 20).some(
+          (event) => event.username === "bob" && event.event === "logout",
+        ),
+      ).toBe(true);
+    } finally {
+      await auditServer.close();
     }
   });
 

@@ -12,7 +12,13 @@ import {
 import type { QuietHoursRule } from "../alerts/quiet-hours.js";
 import { evaluateSystemHealthAlerts } from "../alerts/system-health.js";
 import type { PageLoader } from "../site/loader.js";
-import { markAlertsSent, pruneAlertsSent, pruneApiCallLog } from "../db/repository.js";
+import {
+  markAlertsSent,
+  pruneAlertsSent,
+  pruneApiCallLog,
+  pruneAuthEvents,
+  pruneDashboardSessions,
+} from "../db/repository.js";
 import { buildDailyReport, formatDailyReport } from "../report/daily.js";
 import { buildWeeklyReport, formatWeeklyReport } from "../report/weekly.js";
 import { hasInventoryChanges, syncInventory } from "../sync/inventory.js";
@@ -181,12 +187,15 @@ export function createWorkerJobs(input: WorkerJobContext): WorkerJobDefinition[]
     },
     {
       name: "prune",
-      description: "daily housekeeping of api_call_log (14 days) and alerts_sent (180 days)",
+      description:
+        "daily housekeeping of api_call_log (14d), alerts_sent/auth_events (180d), dashboard sessions",
       schedule: WORKER_SCHEDULES.prune,
       run: async () => {
         const now = getNow();
         pruneApiCallLog(db, new Date(now.getTime() - 14 * DAY_MS).toISOString());
         pruneAlertsSent(db, new Date(now.getTime() - 180 * DAY_MS).toISOString());
+        pruneAuthEvents(db, new Date(now.getTime() - 180 * DAY_MS).toISOString());
+        pruneDashboardSessions(db, now.toISOString());
       },
     },
     {

@@ -947,6 +947,26 @@ export function renderStatusPage(
       <p class="empty">Path: ${esc(snapshot.disk.path)}</p>`
     : `<p class="empty">Informasi disk tidak tersedia.</p>`;
 
+  const sessionRows = snapshot.activeSessions
+    .map(
+      (session) => `<tr>
+        <td>${esc(session.username)}</td>
+        <td>${timestampShort(session.createdAt)}</td>
+        <td>${timestampShort(session.expiresAt)}</td>
+      </tr>`,
+    )
+    .join("");
+  const authEventRows = snapshot.authEvents
+    .map(
+      (event) => `<tr>
+        <td>${timestampShort(event.at)}</td>
+        <td>${esc(event.username)}</td>
+        <td><span class="badge">${esc(event.event)}</span></td>
+        <td class="wrap-cell">${event.detail ? esc(event.detail) : "-"}</td>
+      </tr>`,
+    )
+    .join("");
+
   const runtimePanel = snapshot.runtime
     ? `<div class="table-wrap"><table><tbody>
         <tr><td>Transport</td><td>${esc(snapshot.runtime.transport ?? "—")}</td></tr>
@@ -1012,6 +1032,31 @@ export function renderStatusPage(
     <div class="panel">${backupPanel}</div>
     <h2>Disk VPS</h2>
     <div class="panel">${diskPanel}</div>
+    <h2>Login & Sesi</h2>
+    <div class="grid-2">
+      <div class="panel">
+        <p class="small"><strong>Sesi MFA aktif (${snapshot.activeSessions.length})</strong></p>
+        ${
+          snapshot.activeSessions.length === 0
+            ? `<p class="empty">Tidak ada sesi MFA aktif.</p>`
+            : `<div class="table-wrap"><table>
+                <thead><tr><th>User</th><th>Dibuat (UTC)</th><th>Kedaluwarsa (UTC)</th></tr></thead>
+                <tbody>${sessionRows}</tbody>
+              </table></div>`
+        }
+      </div>
+      <div class="panel">
+        <p class="small"><strong>Audit login terbaru</strong></p>
+        ${
+          snapshot.authEvents.length === 0
+            ? `<p class="empty">Belum ada event login (MFA belum aktif atau belum ada login).</p>`
+            : `<div class="table-wrap"><table>
+                <thead><tr><th>Waktu (UTC)</th><th>User</th><th>Event</th><th>Detail</th></tr></thead>
+                <tbody>${authEventRows}</tbody>
+              </table></div>`
+        }
+      </div>
+    </div>
     <h2>Panggilan API Terbaru</h2>
     <div class="panel">
       ${

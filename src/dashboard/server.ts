@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import type { DashboardUser } from "../config.js";
@@ -7,15 +7,19 @@ import { EXPORT_DATASETS, exportPortfolioCsv, type ExportDataset } from "../anal
 import { buildPortfolioReport, resolvePortfolioDates } from "../analytics/portfolio.js";
 import {
   countRows,
+  createDashboardSession,
+  getDashboardSession,
   getLatestDeployment,
   getPlacementCoverage,
   getPlacementFirstSeen,
+  insertAuthEvent,
   listAlertsSent,
   listApiCallLog,
   listDeployments,
   listDomains,
   listInventoryChanges,
   listPlacementsBasic,
+  revokeDashboardSession,
 } from "../db/repository.js";
 import { loadAllSites } from "../site/config.js";
 import { escapeHtml } from "../site/html.js";
@@ -189,27 +193,10 @@ function parseCookieHeader(header: string | undefined): Record<string, string> {
   return cookies;
 }
 
-function signSessionToken(
+function decodeSessionPayload(
   auth: DashboardAuth & { sessionSecret: string },
-  username: string,
-  nowMs: number,
-): { token: string; maxAgeSeconds: number } {
-  const ttlMs = auth.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
-  const payload = Buffer.from(
-    JSON.stringify({ u: username, exp: nowMs + ttlMs }),
-    "utf8",
-  ).toString("base64url");
-  const signature = createHmac("sha256", auth.sessionSecret)
-    .update(payload)
-    .digest("base64url");
-  return { token: `${payload}.${signature}`, maxAgeSeconds: Math.floor(ttlMs / 1000) };
-}
-
-function verifySessionToken(
-  auth: DashboardAuth & { sessionSecret: string; totpSecrets: Record<string, string> },
   token: string | undefined,
-  nowMs: number,
-): string | null {
+): { u: string; exp: number; sid: string } | null {
   if (!token) return null;
   const separator = token.lastIndexOf(".");
   if (separator <= 0 || separator === token.length - 1) return null;
@@ -225,16 +212,62 @@ function verifySessionToken(
     const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
       u?: unknown;
       exp?: unknown;
+      sid?: unknown;
     };
-    if (typeof parsed.u !== "string" || typeof parsed.exp !== "number") return null;
-    if (!Number.isFinite(parsed.exp) || parsed.exp <= nowMs) return null;
-    const user = auth.users.find((entry) => entry.username === parsed.u);
-    if (!user) return null;
-    if (!auth.totpSecrets[user.username.toLowerCase()]) return null;
-    return user.username;
+    if (
+      typeof parsed.u !== "string" ||
+      typeof parsed.exp !== "number" ||
+      typeof parsed.sid !== "string" ||
+      !parsed.sid
+    ) {
+      return null;
+    }
+    return { u: parsed.u, exp: parsed.exp, sid: parsed.sid };
   } catch {
     return null;
   }
+}
+
+function signSessionToken(
+  auth: DashboardAuth & { sessionSecret: string },
+  username: string,
+  nowMs: number,
+  sessionId: string,
+): { token: string; maxAgeSeconds: number; expiresAt: string } {
+  const ttlMs = auth.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
+  const expiresAtMs = nowMs + ttlMs;
+  const payload = Buffer.from(
+    JSON.stringify({ u: username, exp: expiresAtMs, sid: sessionId }),
+    "utf8",
+  ).toString("base64url");
+  const signature = createHmac("sha256", auth.sessionSecret)
+    .update(payload)
+    .digest("base64url");
+  return {
+    token: `${payload}.${signature}`,
+    maxAgeSeconds: Math.floor(ttlMs / 1000),
+    expiresAt: new Date(expiresAtMs).toISOString(),
+  };
+}
+
+function verifySessionToken(
+  db: DatabaseSync,
+  auth: DashboardAuth & { sessionSecret: string; totpSecrets: Record<string, string> },
+  token: string | undefined,
+  nowMs: number,
+): string | null {
+  const payload = decodeSessionPayload(auth, token);
+  if (!payload) return null;
+  if (!Number.isFinite(payload.exp) || payload.exp <= nowMs) return null;
+  const user = auth.users.find((entry) => entry.username === payload.u);
+  if (!user) return null;
+  if (!auth.totpSecrets[user.username.toLowerCase()]) return null;
+  const session = getDashboardSession(db, payload.sid);
+  if (!session) return null;
+  if (session.username !== user.username) return null;
+  if (session.revokedAt !== null) return null;
+  if (!(Date.parse(session.expiresAt) > nowMs)) return null;
+  return user.username;
 }
 
 function secureCookieSuffix(req: IncomingMessage): string {
@@ -555,6 +588,17 @@ export function createDashboardHandler(
       if (mfa && auth) {
         const nowMs = current.getTime();
         if (pathname === "/logout") {
+          const cookies = parseCookieHeader(req.headers.cookie);
+          const payload = decodeSessionPayload(auth, cookies[SESSION_COOKIE_NAME]);
+          if (payload) {
+            revokeDashboardSession(db, payload.sid, current.toISOString());
+            insertAuthEvent(db, {
+              at: current.toISOString(),
+              username: payload.u,
+              event: "logout",
+              detail: "session revoked",
+            });
+          }
           sendRedirect(res, "/login", buildClearSessionCookie(req));
           return;
         }
@@ -562,7 +606,7 @@ export function createDashboardHandler(
           const next = safeNextPath(url.searchParams.get("next"));
           if (method === "GET" || method === "HEAD") {
             const cookies = parseCookieHeader(req.headers.cookie);
-            if (verifySessionToken(auth, cookies[SESSION_COOKIE_NAME], nowMs)) {
+            if (verifySessionToken(db, auth, cookies[SESSION_COOKIE_NAME], nowMs)) {
               sendRedirect(res, next);
               return;
             }
@@ -590,6 +634,12 @@ export function createDashboardHandler(
           const limiterKey = `${req.socket.remoteAddress ?? "unknown"}|${(username || "(none)").toLowerCase()}`;
           const lockedFor = checkLockout(limiterKey, nowMs);
           if (lockedFor > 0) {
+            insertAuthEvent(db, {
+              at: current.toISOString(),
+              username: username || "(unknown)",
+              event: "login_locked",
+              detail: `locked ${lockedFor}s`,
+            });
             const body = renderLoginPage({
               error: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${lockedFor} detik.`,
               username,
@@ -611,11 +661,35 @@ export function createDashboardHandler(
           const totpOk = Boolean(passwordOk && secret && verifyTotpCode(secret, totp, nowMs));
           if (user && passwordOk && totpOk) {
             authFailures.delete(limiterKey);
-            const { token, maxAgeSeconds } = signSessionToken(auth, user.username, nowMs);
+            const sessionId = randomBytes(24).toString("base64url");
+            const { token, maxAgeSeconds, expiresAt } = signSessionToken(
+              auth,
+              user.username,
+              nowMs,
+              sessionId,
+            );
+            createDashboardSession(db, {
+              id: sessionId,
+              username: user.username,
+              createdAt: current.toISOString(),
+              expiresAt,
+            });
+            insertAuthEvent(db, {
+              at: current.toISOString(),
+              username: user.username,
+              event: "login_success",
+              detail: "mfa",
+            });
             sendRedirect(res, nextForm, buildSessionCookie(req, token, maxAgeSeconds));
             return;
           }
           const retryAfter = recordLimiterFailure(limiterKey, nowMs);
+          insertAuthEvent(db, {
+            at: current.toISOString(),
+            username: username || "(unknown)",
+            event: retryAfter > 0 ? "login_locked" : "login_failure",
+            detail: retryAfter > 0 ? `lockout ${retryAfter}s` : "invalid_credentials_or_totp",
+          });
           if (retryAfter > 0) {
             const body = renderLoginPage({
               error: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${retryAfter} detik.`,
@@ -644,7 +718,7 @@ export function createDashboardHandler(
           return;
         }
         const cookies = parseCookieHeader(req.headers.cookie);
-        if (!verifySessionToken(auth, cookies[SESSION_COOKIE_NAME], nowMs)) {
+        if (!verifySessionToken(db, auth, cookies[SESSION_COOKIE_NAME], nowMs)) {
           if (pathname.startsWith("/api/")) {
             sendJson(401, { error: "Login required" });
           } else {

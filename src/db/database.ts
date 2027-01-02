@@ -129,6 +129,28 @@ CREATE TABLE IF NOT EXISTS deployments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_deployments_domain_checked ON deployments(site_domain, checked_at);
+
+-- Dashboard MFA auth audit + server-side sessions (revocable).
+CREATE TABLE IF NOT EXISTS auth_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  username TEXT NOT NULL,
+  event TEXT NOT NULL,
+  detail TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_events_at ON auth_events(at);
+
+CREATE TABLE IF NOT EXISTS dashboard_sessions (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_dashboard_sessions_username ON dashboard_sessions(username);
+CREATE INDEX IF NOT EXISTS idx_dashboard_sessions_expires ON dashboard_sessions(expires_at);
 `;
 
 /** Opens (and migrates) the SQLite database. Use ":memory:" for tests. */

@@ -4,14 +4,17 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AppConfig } from "../config.js";
 import { getTokenExpiryStatus, type TokenExpiryStatus } from "../alerts/engine.js";
 import {
+  countAuthFailuresSince,
   countRows,
   getApiCallSummary,
   getLatestDeployment,
   getKv,
   getRangeTotals,
   getStatsFreshness,
+  listActiveDashboardSessions,
   listAlertsSent,
   listApiCallLog,
+  listAuthEvents,
   listDomains,
   listInventoryChanges,
   listJobLocks,
@@ -19,6 +22,7 @@ import {
   type AlertSentRecord,
   type ApiCallLogRow,
   type ApiCallSummary,
+  type AuthEventRecord,
   type InventoryChangeRow,
   type JobLockRow,
   type JobRunRow,
@@ -166,6 +170,8 @@ export interface OperationsStatusSnapshot {
   runtime: DashboardRuntimeInfo | null;
   backup: BackupStatus | null;
   disk: DiskUsageStatus | null;
+  activeSessions: Array<{ username: string; createdAt: string; expiresAt: string }>;
+  authEvents: AuthEventRecord[];
   health: HealthSummary;
 }
 
@@ -359,8 +365,10 @@ function buildHealthSummary(input: {
   runtime: DashboardRuntimeInfo | null;
   backup: BackupStatus | null;
   disk: DiskUsageStatus | null;
+  authFailures24h: number;
 }): HealthSummary {
-  const { now, jobs, tokenExpiry, apiSummary, counts, runtime, backup, disk } = input;
+  const { now, jobs, tokenExpiry, apiSummary, counts, runtime, backup, disk, authFailures24h } =
+    input;
   const checks: HealthCheck[] = [];
 
   const failedJobs = jobs.filter((job) => job.lastStatus === "error");
@@ -464,6 +472,14 @@ function buildHealthSummary(input: {
     });
   }
 
+  if (authFailures24h >= 10) {
+    checks.push({
+      key: "auth_failures",
+      severity: "warning",
+      message: `${authFailures24h} percobaan login dashboard gagal dalam 24 jam terakhir.`,
+    });
+  }
+
   if (backup) {
     if (!backup.lastBackup) {
       checks.push({
@@ -536,6 +552,7 @@ export function buildStatusSnapshot(
     never: jobs.filter((job) => job.lastStatus === "never").length,
   };
   const since24h = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const authFailures24h = countAuthFailuresSince(db, since24h);
   const revenueTarget = buildRevenueTargetStatus(db, now);
   const tokenExpiry = getTokenExpiryStatus(db, now);
   const apiSummary24h = getApiCallSummary(db, since24h);
@@ -559,6 +576,7 @@ export function buildStatusSnapshot(
     runtime,
     backup,
     disk,
+    authFailures24h,
   });
 
   return {
@@ -577,6 +595,8 @@ export function buildStatusSnapshot(
     runtime,
     backup,
     disk,
+    activeSessions: listActiveDashboardSessions(db, now.toISOString()),
+    authEvents: listAuthEvents(db, 15),
     health,
   };
 }

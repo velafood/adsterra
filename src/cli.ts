@@ -29,10 +29,15 @@ import {
   deleteKv,
   getKv,
   insertApiCallLog,
+  insertAuthEvent,
+  listActiveDashboardSessions,
+  listAuthEvents,
   listDeployments,
   listDomains,
   listJobRuns,
   listKv,
+  revokeAllDashboardSessions,
+  revokeDashboardSessionsForUser,
   setKv,
   syncAdCodeRegistry,
 } from "./db/repository.js";
@@ -1311,6 +1316,78 @@ async function main(): Promise<void> {
       console.log(`DASHBOARD_TOTP_SECRETS=${username}:${secret}`);
       console.log("Jangan commit atau tampilkan secret ini di log publik.");
     });
+
+  // ---- sessions (dashboard MFA sessions & audit) --------------------------
+  const sessions = program
+    .command("sessions")
+    .description("manage dashboard MFA sessions and recent login audit events");
+  addCommonOptions(
+    sessions
+      .command("list")
+      .description("list active dashboard sessions and recent auth events"),
+  ).action(async (local: CommonOptions) => {
+    const common = resolveCommon(program, local);
+    const config = buildConfig(common);
+    const db = openDatabase(config.databasePath);
+    try {
+      const nowIso = new Date().toISOString();
+      const activeSessions = listActiveDashboardSessions(db, nowIso);
+      const recentAuthEvents = listAuthEvents(db, 20);
+      if (common.json) {
+        console.log(JSON.stringify({ activeSessions, recentAuthEvents }, null, 2));
+      } else {
+        if (activeSessions.length === 0) {
+          console.log("Tidak ada sesi MFA aktif.");
+        } else {
+          for (const session of activeSessions) {
+            console.log(
+              `${session.username}  dibuat=${session.createdAt}  expires=${session.expiresAt}`,
+            );
+          }
+        }
+        if (recentAuthEvents.length > 0) {
+          console.log("Event login terbaru:");
+          for (const event of recentAuthEvents) {
+            console.log(
+              `${event.at}  ${event.username}  ${event.event}${event.detail ? `  (${event.detail})` : ""}`,
+            );
+          }
+        }
+      }
+    } finally {
+      db.close();
+    }
+  });
+  addCommonOptions(
+    sessions
+      .command("revoke")
+      .description("revoke active sessions for one username, or all")
+      .argument("<username|all>", "username to revoke, or 'all'"),
+  ).action(async (target: string, local: CommonOptions) => {
+    const common = resolveCommon(program, local);
+    const config = buildConfig(common);
+    const db = openDatabase(config.databasePath);
+    try {
+      const nowIso = new Date().toISOString();
+      const revoked =
+        target.toLowerCase() === "all"
+          ? revokeAllDashboardSessions(db, nowIso)
+          : revokeDashboardSessionsForUser(db, target, nowIso);
+      insertAuthEvent(db, {
+        at: nowIso,
+        username: target,
+        event: "session_revoked",
+        detail: `${revoked} session(s) revoked via CLI`,
+      });
+      if (common.json) {
+        console.log(JSON.stringify({ target, revoked }, null, 2));
+      } else {
+        console.log(`Revoked ${revoked} active session(s) for ${target}.`);
+      }
+    } finally {
+      db.close();
+    }
+  });
 
   // ---- worker -------------------------------------------------------------
   addCommonOptions(

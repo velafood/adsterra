@@ -79,9 +79,14 @@ Paket **Tailscale Personal gratis** mendukung sampai **6 user**, jadi 3 user ter
    - Restart: `sudo systemctl restart adsterra-dashboard`.
    - `DASHBOARD_USERS` meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD` lama.
    - Bagikan masing-masing kredensial + secret TOTP lewat jalur pribadi/password manager, jangan commit ke repo/chat.
-   - Sesi login berupa cookie HttpOnly (12 jam); tersedia tombol/link **Logout** di topbar.
+   - Sesi login berupa cookie HttpOnly (12 jam) tersimpan di `dashboard_sessions`; tersedia tombol/link **Logout** di topbar.
+   - Audit login (`auth_events`) dan sesi aktif tampil di `/status` panel **Login & Sesi**.
    - Jika satu user gagal login berulang, rate limit mengunci kombinasi user+klien tersebut saja (user lain tetap bisa masuk).
-   - Jika kredensial user bocor: cabut share Tailscale user tersebut, hapus entri user dari `DASHBOARD_USERS` **dan** `DASHBOARD_TOTP_SECRETS`, lalu restart service; sesi lama user itu otomatis tidak valid karena user tidak ada lagi.
+   - Jika kredensial user bocor: cabut share Tailscale user tersebut, cabut sesi aktifnya:
+     ```bash
+     npx tsx src/cli.ts sessions revoke <username>
+     ```
+     lalu hapus entri user dari `DASHBOARD_USERS` **dan** `DASHBOARD_TOTP_SECRETS`, ganti password/secret TOTP bila perlu, dan restart service. Sesi lama otomatis tidak valid karena user/session sudah tidak ada.
    - Setelah diisi, verifikasi service `active` dan login dari browser Android masing-masing.
 
 Dengan node sharing, teman hanya menerima akses ke mesin `ruang-vps`, bukan seluruh perangkat di tailnet Anda. Shared node juga default-nya quarantined (tidak bisa memulai koneksi keluar).

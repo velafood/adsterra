@@ -106,7 +106,8 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 
 Keamanan: read-only (hanya GET/HEAD; POST hanya `/login` saat MFA aktif), bind default `127.0.0.1`, security headers + CSP tanpa JS. Auth mendukung:
 - **Basic Auth multi-user** via `DASHBOARD_USERS` (format `user1:pass1,user2:pass2`; meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD` legacy; flag `--no-auth` untuk menonaktifkan) — fallback jika MFA tidak dikonfigurasi.
-- **MFA Google Authenticator (TOTP)** via `DASHBOARD_TOTP_SECRETS` + `DASHBOARD_SESSION_SECRET`: login page `/login` (username, password, kode 6 digit), session cookie HMAC `HttpOnly; SameSite=Lax; Secure` (12 jam), `/logout`. Generate secret per user: `npx tsx src/cli.ts totp generate <username>`.
+- **MFA Google Authenticator (TOTP)** via `DASHBOARD_TOTP_SECRETS` + `DASHBOARD_SESSION_SECRET`: login page `/login` (username, password, kode 6 digit), session cookie HMAC `HttpOnly; SameSite=Lax; Secure` (12 jam) dengan session server-side yang bisa dicabut, `/logout`. Generate secret per user: `npx tsx src/cli.ts totp generate <username>`.
+- **Audit & revoke sesi**: event `login_success`/`login_failure`/`login_locked`/`logout`/`session_revoked` dicatat di tabel `auth_events`; sesi aktif di `dashboard_sessions`; `/status` menampilkan panel **Login & Sesi**; cabut sesi via `npx tsx src/cli.ts sessions revoke <username|all>` (atau hapus user dari env + restart).
 - **Rate limit percobaan login gagal per user** (default 10 kegagalan / 5 menit → lockout 5 menit, HTTP 429 + `Retry-After`).
 Untuk akses publik gunakan reverse proxy (Nginx/Caddy) + HTTPS; untuk akses internal 3 user direkomendasikan Tailscale Serve.
 
@@ -150,6 +151,8 @@ Semua threshold bisa di-override lewat `buildRecommendations(report, options)`.
 | `analytics report/export` | Laporan portofolio multi-situs + rekomendasi optimasi; export CSV per dataset |
 | `dashboard` | Menjalankan dashboard web read-only (Phase 3) |
 | `totp generate <username>` | Generate secret Base32 + otpauth URI Google Authenticator untuk user dashboard |
+| `sessions list` | Tampilkan sesi MFA aktif + event login terbaru |
+| `sessions revoke <username\|all>` | Cabut sesi MFA user tertentu atau semua |
 
 ## Worker scheduler
 

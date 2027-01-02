@@ -214,3 +214,21 @@ Catatan kronologis perubahan besar agar konteks dan keputusan mudah dilacak. Det
 3. [ ] **Per-user audit log / session revocation** — opsional lanjutan.
 4. [ ] **Skala besar (tunda)** — Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
 - Verifikasi: `npm run typecheck`, **245 test**, `npm run build`, restart dashboard VPS (mode Basic Auth lama tetap jalan sampai MFA diisi).
+
+## 2027-01-02 — Audit login & session revocation dashboard MFA
+
+- Schema baru (`CREATE TABLE IF NOT EXISTS`, aman untuk DB lama): `dashboard_sessions(id PK, username, created_at, expires_at, revoked_at)` dan `auth_events(id PK, at, username, event, detail)` + index.
+- Sesi MFA kini server-side: cookie membawa `sid` bertanda tangan HMAC; verifikasi mengecek signature, expiry, user masih ada, dan baris session belum revoked/expired. Logout me-revoke session.
+- Audit event dicatat untuk login sukses/gagal/locked/logout; CLI baru:
+  - `npx tsx src/cli.ts sessions list` — sesi aktif + 20 event terakhir.
+  - `npx tsx src/cli.ts sessions revoke <username|all>` — cabut sesi user/all + catat event `session_revoked`.
+- `/status` + `/api/status` menampilkan panel **Login & Sesi** (sesi aktif + audit event) dan health warning `auth_failures` bila ≥10 kegagalan login dalam 24 jam. Job `prune` membersihkan sesi kedaluwarsa/revoked dan `auth_events` >180 hari.
+- Test ditambahkan untuk session revocation per user, audit event login/logout, dan penolakan cookie yang sudah dicabut.
+- Dokumentasi diperbarui: `README.md`, `docs/architecture.md`, `docs/tailscale-dashboard-access.md`, `AGENTS.md`, `docs/implementation-history.md`.
+
+### Backlog terkini
+1. [ ] **Isi 3 akun + TOTP + session secret di `.env`** (saat verifikasi terakhir ketiga key di `.env` VPS masih kosong), restart dashboard, uji login MFA.
+2. [ ] **Backup offsite R2** — kode/timer siap; aktif setelah `rclone` dipasang dan `R2_*` diisi.
+3. [ ] **Monthly report / site factory lanjutan** — opsional.
+4. [ ] **Skala besar (tunda)** — Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
+- Verifikasi: `npm run typecheck`, **246 test**, `npm run build`, restart dashboard VPS.

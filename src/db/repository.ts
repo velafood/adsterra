@@ -1191,6 +1191,178 @@ export interface DeploymentInput {
   details?: unknown;
 }
 
+export interface AuthEventRecord {
+  id: number;
+  at: string;
+  username: string;
+  event: string;
+  detail: string | null;
+}
+
+export function insertAuthEvent(
+  db: DatabaseSync,
+  input: { at: string; username: string; event: string; detail?: string | null },
+): void {
+  db.prepare(
+    `INSERT INTO auth_events (at, username, event, detail) VALUES (?, ?, ?, ?)`,
+  ).run(input.at, input.username, input.event, input.detail ?? null);
+}
+
+export function listAuthEvents(db: DatabaseSync, limit = 50): AuthEventRecord[] {
+  const bounded = Math.max(1, Math.min(500, Math.floor(limit)));
+  const rows = db
+    .prepare(
+      `SELECT id, at, username, event, detail FROM auth_events
+       ORDER BY at DESC, id DESC LIMIT ?`,
+    )
+    .all(bounded) as Array<{
+    id: number;
+    at: string;
+    username: string;
+    event: string;
+    detail: string | null;
+  }>;
+  return rows.map((row) => ({
+    id: Number(row.id),
+    at: row.at,
+    username: row.username,
+    event: row.event,
+    detail: row.detail,
+  }));
+}
+
+export function countAuthFailuresSince(db: DatabaseSync, sinceIso: string): number {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM auth_events
+       WHERE at >= ? AND event IN ('login_failure', 'login_locked')`,
+    )
+    .get(sinceIso) as { n: number } | undefined;
+  return Number(row?.n ?? 0);
+}
+
+export function pruneAuthEvents(db: DatabaseSync, olderThanIso: string): number {
+  const res = db.prepare("DELETE FROM auth_events WHERE at < ?").run(olderThanIso);
+  return Number(res.changes);
+}
+
+export interface DashboardSessionInput {
+  id: string;
+  username: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface DashboardSessionRecord extends DashboardSessionInput {
+  revokedAt: string | null;
+}
+
+function mapDashboardSession(row: {
+  id: string;
+  username: string;
+  created_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+}): DashboardSessionRecord {
+  return {
+    id: row.id,
+    username: row.username,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    revokedAt: row.revoked_at,
+  };
+}
+
+export function createDashboardSession(db: DatabaseSync, input: DashboardSessionInput): void {
+  db.prepare(
+    `INSERT INTO dashboard_sessions (id, username, created_at, expires_at, revoked_at)
+     VALUES (?, ?, ?, ?, NULL)`,
+  ).run(input.id, input.username, input.createdAt, input.expiresAt);
+}
+
+export function getDashboardSession(
+  db: DatabaseSync,
+  id: string,
+): DashboardSessionRecord | undefined {
+  const row = db
+    .prepare(
+      `SELECT id, username, created_at, expires_at, revoked_at
+       FROM dashboard_sessions WHERE id = ?`,
+    )
+    .get(id) as
+    | {
+        id: string;
+        username: string;
+        created_at: string;
+        expires_at: string;
+        revoked_at: string | null;
+      }
+    | undefined;
+  return row ? mapDashboardSession(row) : undefined;
+}
+
+export function revokeDashboardSession(db: DatabaseSync, id: string, revokedAt: string): number {
+  const res = db
+    .prepare(
+      `UPDATE dashboard_sessions SET revoked_at = ?
+       WHERE id = ? AND revoked_at IS NULL`,
+    )
+    .run(revokedAt, id);
+  return Number(res.changes);
+}
+
+export function revokeDashboardSessionsForUser(
+  db: DatabaseSync,
+  username: string,
+  revokedAt: string,
+): number {
+  const res = db
+    .prepare(
+      `UPDATE dashboard_sessions SET revoked_at = ?
+       WHERE username = ? AND revoked_at IS NULL`,
+    )
+    .run(revokedAt, username);
+  return Number(res.changes);
+}
+
+export function revokeAllDashboardSessions(db: DatabaseSync, revokedAt: string): number {
+  const res = db
+    .prepare(
+      `UPDATE dashboard_sessions SET revoked_at = ?
+       WHERE revoked_at IS NULL`,
+    )
+    .run(revokedAt);
+  return Number(res.changes);
+}
+
+export function listActiveDashboardSessions(
+  db: DatabaseSync,
+  nowIso: string,
+): Array<{ username: string; createdAt: string; expiresAt: string }> {
+  const rows = db
+    .prepare(
+      `SELECT username, created_at, expires_at FROM dashboard_sessions
+       WHERE revoked_at IS NULL AND expires_at > ?
+       ORDER BY created_at DESC`,
+    )
+    .all(nowIso) as Array<{ username: string; created_at: string; expires_at: string }>;
+  return rows.map((row) => ({
+    username: row.username,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  }));
+}
+
+export function pruneDashboardSessions(db: DatabaseSync, beforeIso: string): number {
+  const res = db
+    .prepare(
+      `DELETE FROM dashboard_sessions
+       WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)`,
+    )
+    .run(beforeIso, beforeIso);
+  return Number(res.changes);
+}
+
 export interface DeploymentRecord {
   id: number;
   siteDomain: string;
