@@ -29,9 +29,10 @@ Dokumen ini melengkapi bagian backup di [`docs/deploy-vps.md`](deploy-vps.md). *
    R2_PREFIX=adsterra
    R2_KEEP_DAYS=30
    ```
-3. Unit systemd sudah membaca `.env` lewat `EnvironmentFile`; jalankan manual untuk uji:
+3. Unit systemd sudah membaca `.env` lewat `EnvironmentFile`; uji manual lewat systemd:
    ```bash
-   sudo -u adsterra /home/adsterra/projects/adsterra/deploy/backup-offsite.sh
+   sudo systemctl start adsterra-backup-offsite.service
+   journalctl -u adsterra-backup-offsite -n 30 --no-pager
    ```
    Jika `R2_*` belum diisi, script mencetak `SKIP` dan exit 0; timer tetap aman.
 4. Backup diunggah ke `r2:<bucket>/<prefix>/<basename>.db.gz`; objek lebih tua dari `R2_KEEP_DAYS` dihapus otomatis (best-effort).
