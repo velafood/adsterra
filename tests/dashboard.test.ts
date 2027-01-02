@@ -318,11 +318,19 @@ describe("dashboard render functions", () => {
     expect(renderDeploymentsPage([])).toContain("Belum ada riwayat verifikasi");
   });
 
-  it("resolves dashboard auth only when both credentials are present", () => {
-    expect(resolveDashboardAuth("admin", "secret")).toEqual({ username: "admin", password: "secret" });
+  it("resolves single and multi-user dashboard auth", () => {
+    expect(resolveDashboardAuth("admin", "secret")).toEqual({
+      users: [{ username: "admin", password: "secret" }],
+    });
     expect(resolveDashboardAuth(undefined, "secret")).toBeNull();
     expect(resolveDashboardAuth("admin", undefined)).toBeNull();
     expect(resolveDashboardAuth(undefined, undefined)).toBeNull();
+    const users = [
+      { username: "alice", password: "one" },
+      { username: "bob", password: "two" },
+    ];
+    expect(resolveDashboardAuth("admin", "secret", users)).toEqual({ users });
+    expect(resolveDashboardAuth(undefined, undefined, users)).toEqual({ users });
   });
 });
 
@@ -830,13 +838,18 @@ describe("dashboard HTTP server", () => {
     }
   });
 
-  it("rate-limits failed Basic Auth attempts and recovers after lockout", async () => {
+  it("rate-limits failed Basic Auth attempts per user and recovers after lockout", async () => {
     let clock = NOW.getTime();
     const limitedServer = await startDashboardServer({
       db,
       port: 0,
       now: () => new Date(clock),
-      auth: { username: "admin", password: "secret" },
+      auth: {
+        users: [
+          { username: "admin", password: "secret" },
+          { username: "bob", password: "hunter2" },
+        ],
+      },
       authRateLimit: { maxFailures: 2, windowMs: 60_000, lockoutMs: 10_000 },
     });
     try {
@@ -846,6 +859,9 @@ describe("dashboard HTTP server", () => {
       const right = {
         authorization: `Basic ${Buffer.from("admin:secret").toString("base64")}`,
       };
+      const bob = {
+        authorization: `Basic ${Buffer.from("bob:hunter2").toString("base64")}`,
+      };
       const first = await fetch(`${limitedServer.url}/`, { headers: wrong });
       expect(first.status).toBe(401);
       const second = await fetch(`${limitedServer.url}/`, { headers: wrong });
@@ -854,6 +870,8 @@ describe("dashboard HTTP server", () => {
       expect(await second.text()).toContain("Terlalu banyak percobaan login gagal");
       const stillLocked = await fetch(`${limitedServer.url}/`, { headers: right });
       expect(stillLocked.status).toBe(429);
+      const bobStillAllowed = await fetch(`${limitedServer.url}/`, { headers: bob });
+      expect(bobStillAllowed.status).toBe(200);
       clock += 11_000;
       const unlocked = await fetch(`${limitedServer.url}/`, { headers: right });
       expect(unlocked.status).toBe(200);
@@ -871,7 +889,7 @@ describe("dashboard HTTP server", () => {
       registryDir: SAMPLE_REGISTRY_DIR,
       port: 0,
       now: () => NOW,
-      auth: { username: "admin", password: "secret" },
+      auth: { users: [{ username: "admin", password: "secret" }] },
     });
     try {
       const unauth = await fetch(`${authServer.url}/`);
@@ -898,6 +916,37 @@ describe("dashboard HTTP server", () => {
       expect(await ok.text()).toContain("Portfolio Overview");
     } finally {
       await authServer.close();
+    }
+  });
+
+  it("accepts any configured user in multi-user Basic Auth", async () => {
+    const multiServer = await startDashboardServer({
+      db,
+      port: 0,
+      now: () => NOW,
+      auth: {
+        users: [
+          { username: "alice", password: "alice-pass" },
+          { username: "bob", password: "bob-pass:with-colon" },
+        ],
+      },
+    });
+    try {
+      for (const [user, pass] of [
+        ["alice", "alice-pass"],
+        ["bob", "bob-pass:with-colon"],
+      ] as const) {
+        const res = await fetch(`${multiServer.url}/api/health`, {
+          headers: { authorization: `Basic ${Buffer.from(`${user}:${pass}`).toString("base64")}` },
+        });
+        expect(res.status).toBe(200);
+      }
+      const wrong = await fetch(`${multiServer.url}/api/health`, {
+        headers: { authorization: `Basic ${Buffer.from("alice:wrong").toString("base64")}` },
+      });
+      expect(wrong.status).toBe(401);
+    } finally {
+      await multiServer.close();
     }
   });
 });

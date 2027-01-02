@@ -113,3 +113,24 @@ Catatan kronologis perubahan besar agar konteks dan keputusan mudah dilacak. Det
 4. [ ] **Per-user auth (opsional)**: jika butuh audit/revoke per orang; Basic Auth multi-user sederhana atau Supabase Auth free tier.
 5. [ ] **Skala besar (tunda)**: Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
 - Verifikasi: `npm run typecheck`, **227 test**, `npm run build`, export statis demo, cek live VPS, `bash -n` script deploy.
+
+## 2027-01-02 — Multi-user Basic Auth + CI workflow
+
+### Multi-user Basic Auth
+- Env baru `DASHBOARD_USERS` format `user1:pass1,user2:pass2` (boleh dipisah koma atau newline; password boleh mengandung `:`; username duplikat ditolak). Meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD` bila diisi; fallback lama tetap didukung.
+- `DashboardAuth` sekarang berisi daftar user; verifikasi password memakai `timingSafeEqual`.
+- Rate limit Basic Auth dikunci per kombinasi **user yang dicoba + alamat klien**, sehingga lockout satu user tidak memblokir user lain.
+- CLI `dashboard`/`resolveDashboardAuth` meneruskan `config.dashboardUsers`; test ditambahkan untuk parsing config, multi-user login, dan isolasi lockout per user.
+- Di VPS tetap kompatibel dengan `DASHBOARD_USER`/`DASHBOARD_PASSWORD` yang ada; untuk 3 akun terpisah tinggal isi `DASHBOARD_USERS` di `.env` dan restart dashboard.
+
+### CI GitHub Actions
+- Workflow baru `.github/workflows/ci.yml`: `actions/checkout@v7`, `actions/setup-node@v7` (Node 26, cache npm), lalu `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, dan `bash -n deploy/*.sh`; trigger push ke `main`, `pull_request`, dan `workflow_dispatch`.
+
+### Backlog terkini
+1. [x] **Multi-user Basic Auth per orang** — selesai; aktifkan dengan mengisi `DASHBOARD_USERS` di `.env` lalu restart dashboard.
+2. [x] **CI GitHub Actions** — selesai.
+3. [ ] **Site factory & publishing lanjutan**: RSS/Atom feed, OpenGraph/Twitter Card, JSON-LD Article, halaman privacy opsional, status build `dist-sites/<domain>/manifest.json` di `/readiness`, CLI `site new <domain>`.
+4. [ ] **Backup offsite R2**: kode/timer siap; aktif setelah `rclone` dipasang dan `R2_*` diisi di `.env`.
+5. [ ] **Per-user auth lanjutan** (opsional): audit akses/session penuh/Supabase Auth jika nanti dibutuhkan.
+6. [ ] **Skala besar (tunda)**: Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
+- Verifikasi: `npm run typecheck`, **229 test**, `npm run build`, `bash -n deploy/*.sh`, CI workflow.

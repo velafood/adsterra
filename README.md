@@ -101,7 +101,7 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 | `/api/portfolio?...` | JSON laporan portofolio (parameter sama dengan `/`, plus `domain=` dan `placement=`) |
 | `/export.csv?dataset=sites|placements|countries|subids|daily&...` | Download CSV; mendukung filter `domain=` dan `placement=` |
 
-Keamanan: read-only (hanya GET/HEAD), bind default `127.0.0.1`, security headers + CSP tanpa JS, opsional **Basic Auth** via `DASHBOARD_USER`/`DASHBOARD_PASSWORD` (flag `--no-auth` untuk menonaktifkan), plus **rate limit percobaan login gagal** (default 10 kegagalan / 5 menit → lockout 5 menit, HTTP 429 + `Retry-After`). Untuk akses publik gunakan reverse proxy (Nginx/Caddy) + HTTPS; untuk akses internal 3 user direkomendasikan Tailscale Serve.
+Keamanan: read-only (hanya GET/HEAD), bind default `127.0.0.1`, security headers + CSP tanpa JS, opsional **Basic Auth multi-user** via `DASHBOARD_USERS` (format `user1:pass1,user2:pass2`; meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD` legacy; flag `--no-auth` untuk menonaktifkan), plus **rate limit percobaan login gagal per user** (default 10 kegagalan / 5 menit → lockout 5 menit, HTTP 429 + `Retry-After`). Untuk akses publik gunakan reverse proxy (Nginx/Caddy) + HTTPS; untuk akses internal 3 user direkomendasikan Tailscale Serve.
 
 **LIVE vs DEMO:** topbar menampilkan badge `LIVE` atau `DEMO/FIXTURE` sesuai transport runtime; mode fixture menampilkan banner peringatan. Situs dengan `demo: true` di `site.config.json` (`sites/example-*`) disembunyikan dari `/sites` dan `/readiness` saat dashboard live, sehingga data contoh tidak tercampur dengan akun Adsterra asli; mode fixture/static Pages tetap menampilkannya dengan badge `DEMO`.
 
@@ -198,7 +198,8 @@ Perilaku scheduler:
 | `VERIFY_CONCURRENCY` | `3` | Jumlah halaman diverifikasi paralel per situs (1–16); perkiraan: 1–2 vCPU/2 GB → 2–3, 2 vCPU/4 GB → 4–6, 4 vCPU/8 GB → 8–12 |
 | `DASHBOARD_HOST` | `127.0.0.1` | Bind host dashboard |
 | `DASHBOARD_PORT` | `8787` | Port dashboard |
-| `DASHBOARD_USER`, `DASHBOARD_PASSWORD` | – | Basic Auth dashboard (opsional; aktif bila keduanya diisi) |
+| `DASHBOARD_USERS` | – | Basic Auth multi-user `user1:pass1,user2:pass2` (opsional; meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD`) |
+| `DASHBOARD_USER`, `DASHBOARD_PASSWORD` | – | Basic Auth satu user (opsional; fallback lama bila `DASHBOARD_USERS` kosong) |
 | `USD_IDR_RATE` | – | Opsional; kurs display-only untuk estimasi Rupiah di dashboard (tanpa call API eksternal) |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | – | Opsional; upload backup SQLite harian ke Cloudflare R2 via `rclone` |
 | `R2_PREFIX`, `R2_KEEP_DAYS` | `adsterra`, `30` | Prefix objek dan retensi offsite di R2 |
@@ -253,7 +254,8 @@ ads/registry/adsterra/   snippet iklan (saat ini fixture) — hanya diubah manus
 sites/                   situs statis: example-tech.com (active), example-life.com (pending_approval)
 fixtures/                data JSON deterministik untuk mode fixture
 scripts/                 gen-fixtures.mjs, demo.ts, demo-phase1.ts, demo-phase2.ts, demo-phase3.ts, oracle-grab.sh
-.github/workflows/       deploy-sites.yml (validate → build → deploy Cloudflare Pages)
+.github/workflows/       ci.yml (typecheck → test → build), deploy-sites.yml (validate → build → deploy Cloudflare Pages),
+                         deploy-dashboard-pages.yml, oracle-grab.yml
 tests/                   217 unit test (vitest), termasuk test Playwright nyata (skip otomatis bila Chromium tidak ada)
 deploy/                  setup-vps.sh, adsterra-worker.service, adsterra-dashboard.service,
                          adsterra-backup-offsite.{service,timer}, adsterra-backup-verify.{service,timer},

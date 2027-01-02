@@ -1,5 +1,7 @@
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
+import type { DashboardUser } from "../config.js";
 import { EXPORT_DATASETS, exportPortfolioCsv, type ExportDataset } from "../analytics/csv.js";
 import {
   buildPortfolioReport,
@@ -49,8 +51,7 @@ const SECURITY_HEADERS: Record<string, string> = {
 };
 
 export interface DashboardAuth {
-  username: string;
-  password: string;
+  users: DashboardUser[];
 }
 
 export interface DashboardOptions {
@@ -109,14 +110,40 @@ function parseRangeParams(params: URLSearchParams, now: Date): RangeParams {
   }
 }
 
-function basicAuthOk(header: string | undefined, auth: DashboardAuth): boolean {
-  if (!header || !header.startsWith("Basic ")) return false;
+function parseBasicCredentials(header: string | undefined): DashboardUser | null {
+  if (!header || !header.startsWith("Basic ")) return null;
   try {
     const decoded = Buffer.from(header.slice(6).trim(), "base64").toString("utf8");
-    return decoded === `${auth.username}:${auth.password}`;
+    const separator = decoded.indexOf(":");
+    if (separator < 0) return null;
+    return {
+      username: decoded.slice(0, separator),
+      password: decoded.slice(separator + 1),
+    };
   } catch {
-    return false;
+    return null;
   }
+}
+
+function safePasswordEqual(left: string, right: string): boolean {
+  const leftBuf = Buffer.from(left, "utf8");
+  const rightBuf = Buffer.from(right, "utf8");
+  if (leftBuf.length !== rightBuf.length) return false;
+  return timingSafeEqual(leftBuf, rightBuf);
+}
+
+function authenticateDashboard(
+  header: string | undefined,
+  auth: DashboardAuth,
+): DashboardUser | null {
+  const credentials = parseBasicCredentials(header);
+  if (!credentials) return null;
+  for (const user of auth.users) {
+    if (user.username === credentials.username && safePasswordEqual(user.password, credentials.password)) {
+      return user;
+    }
+  }
+  return null;
 }
 
 function withAccountPlacements(
@@ -270,7 +297,9 @@ export function createDashboardHandler(
         return;
       }
       if (auth) {
-        const limiterKey = req.socket.remoteAddress ?? "unknown";
+        const attempted = parseBasicCredentials(req.headers.authorization);
+        const attemptedUser = (attempted?.username ?? "(none)").toLowerCase();
+        const limiterKey = `${req.socket.remoteAddress ?? "unknown"}|${attemptedUser}`;
         const nowMs = now().getTime();
         const state = authFailures.get(limiterKey);
         if (state && state.lockedUntil > nowMs) {
@@ -290,7 +319,7 @@ export function createDashboardHandler(
           );
           return;
         }
-        if (!basicAuthOk(req.headers.authorization, auth)) {
+        if (!authenticateDashboard(req.headers.authorization, auth)) {
           if (authRateLimit) {
             let nextState = state;
             if (!nextState) {
@@ -760,7 +789,9 @@ export async function startDashboardServer(opts: DashboardServerOptions): Promis
 export function resolveDashboardAuth(
   username: string | undefined,
   password: string | undefined,
+  users?: DashboardUser[],
 ): DashboardAuth | null {
-  if (username && password) return { username, password };
+  if (users && users.length > 0) return { users };
+  if (username && password) return { users: [{ username, password }] };
   return null;
 }

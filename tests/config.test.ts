@@ -104,6 +104,24 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ DASHBOARD_PORT: "0" })).toThrow(AdsterraConfigError);
   });
 
+  it("parses optional DASHBOARD_USERS multi-user credentials", () => {
+    expect(loadConfig({}).dashboardUsers).toBeUndefined();
+    expect(loadConfig({ DASHBOARD_USERS: "  " }).dashboardUsers).toBeUndefined();
+    expect(
+      loadConfig({
+        DASHBOARD_USERS: "alice:secret1, bob:sec:ret2\ncarol:pass3",
+      }).dashboardUsers,
+    ).toEqual([
+      { username: "alice", password: "secret1" },
+      { username: "bob", password: "sec:ret2" },
+      { username: "carol", password: "pass3" },
+    ]);
+    expect(() => loadConfig({ DASHBOARD_USERS: "alice" })).toThrow(AdsterraConfigError);
+    expect(() => loadConfig({ DASHBOARD_USERS: "alice:" })).toThrow(AdsterraConfigError);
+    expect(() => loadConfig({ DASHBOARD_USERS: ":pass" })).toThrow(AdsterraConfigError);
+    expect(() => loadConfig({ DASHBOARD_USERS: "alice:a,Alice:b" })).toThrow(AdsterraConfigError);
+  });
+
   it("parses optional USD_IDR_RATE with validation", () => {
     expect(loadConfig({}).usdIdrRate).toBeUndefined();
     expect(loadConfig({ USD_IDR_RATE: "16000" }).usdIdrRate).toBe(16000);

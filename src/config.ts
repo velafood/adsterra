@@ -8,6 +8,44 @@ import {
 
 export type TransportMode = "live" | "fixture";
 
+export interface DashboardUser {
+  username: string;
+  password: string;
+}
+
+export function parseDashboardUsers(raw: string | undefined): DashboardUser[] | undefined {
+  if (!raw || raw.trim() === "") return undefined;
+  const entries = raw
+    .split(/[,\n]/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  if (entries.length === 0) return undefined;
+  const users: DashboardUser[] = [];
+  const seen = new Set<string>();
+  for (const [index, entry] of entries.entries()) {
+    const separator = entry.indexOf(":");
+    if (separator <= 0 || separator === entry.length - 1) {
+      throw new AdsterraConfigError(
+        `DASHBOARD_USERS entry ${index + 1} harus berformat username:password`,
+      );
+    }
+    const username = entry.slice(0, separator).trim();
+    const password = entry.slice(separator + 1);
+    if (!username || !password) {
+      throw new AdsterraConfigError(
+        `DASHBOARD_USERS entry ${index + 1} harus berformat username:password`,
+      );
+    }
+    const key = username.toLowerCase();
+    if (seen.has(key)) {
+      throw new AdsterraConfigError(`DASHBOARD_USERS memiliki username duplikat: ${username}`);
+    }
+    seen.add(key);
+    users.push({ username, password });
+  }
+  return users;
+}
+
 export interface AppConfig {
   transport: TransportMode;
   apiKey?: string;
@@ -38,6 +76,8 @@ export interface AppConfig {
   dashboardPort: number;
   dashboardUser?: string;
   dashboardPassword?: string;
+  /** Optional multi-user Basic Auth list (overrides DASHBOARD_USER/PASSWORD when set). */
+  dashboardUsers?: DashboardUser[];
   /** Optional USD→IDR rate for dashboard estimates (no external API call). */
   usdIdrRate?: number;
   /** Parallel pages checked per site during deployment verification (1..16). Default 3. */
@@ -121,6 +161,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dashboardPort: intFromEnv(env.DASHBOARD_PORT, 8787, "DASHBOARD_PORT"),
     dashboardUser: nonEmpty(env.DASHBOARD_USER),
     dashboardPassword: nonEmpty(env.DASHBOARD_PASSWORD),
+    dashboardUsers: parseDashboardUsers(env.DASHBOARD_USERS),
     usdIdrRate: optionalPositiveNumber(env.USD_IDR_RATE, "USD_IDR_RATE"),
     verifyConcurrency: parseVerifyConcurrency(env.VERIFY_CONCURRENCY),
   };

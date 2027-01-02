@@ -1188,7 +1188,10 @@ async function main(): Promise<void> {
       .description("serve the read-only analytics dashboard (Phase 3)")
       .option("--host <host>", "bind host (default DASHBOARD_HOST or 127.0.0.1)")
       .option("--port <port>", "port (default DASHBOARD_PORT or 8787; 0 = random)")
-      .option("--no-auth", "disable Basic Auth even if DASHBOARD_USER/PASSWORD are set"),
+      .option(
+        "--no-auth",
+        "disable Basic Auth even if DASHBOARD_USERS or DASHBOARD_USER/PASSWORD are set",
+      ),
   ).action(async (local: OptionValues & CommonOptions) => {
     const common = resolveCommon(program, local);
     const config = buildConfig(common);
@@ -1201,7 +1204,11 @@ async function main(): Promise<void> {
     const auth =
       local.auth === false
         ? null
-        : resolveDashboardAuth(config.dashboardUser, config.dashboardPassword);
+        : resolveDashboardAuth(
+            config.dashboardUser,
+            config.dashboardPassword,
+            config.dashboardUsers,
+          );
     const db = openDatabase(config.databasePath);
     let server: Awaited<ReturnType<typeof startDashboardServer>>;
     try {

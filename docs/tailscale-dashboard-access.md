@@ -55,7 +55,8 @@ Paket **Tailscale Personal gratis (2026)** mendukung sampai **6 user**, jadi 3 u
    - Buka link undangan dan terima share.
    - Pastikan Tailscale aktif, lalu buka:
      **https://ruang-vps.tail3da299.ts.net:8446/**
-   - Login Basic Auth dengan `DASHBOARD_USER` / `DASHBOARD_PASSWORD` (bagikan lewat jalur pribadi/password manager, jangan commit ke repo).
+   - Login Basic Auth dengan kredensial dashboard. Untuk 3 user terpisah, isi `DASHBOARD_USERS=user1:pass1,user2:pass2,user3:pass3` di `.env` (meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD`); bagikan masing-masing kredensial lewat jalur pribadi/password manager, jangan commit ke repo.
+   - Jika satu user gagal login berulang, rate limit mengunci kombinasi user+klien tersebut saja (user lain tetap bisa masuk).
 
 Dengan node sharing, teman hanya menerima akses ke mesin `ruang-vps`, bukan seluruh perangkat di tailnet Anda. Shared node juga default-nya quarantined (tidak bisa memulai koneksi keluar).
 
