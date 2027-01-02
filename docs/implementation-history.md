@@ -134,3 +134,10 @@ Catatan kronologis perubahan besar agar konteks dan keputusan mudah dilacak. Det
 5. [ ] **Per-user auth lanjutan** (opsional): audit akses/session penuh/Supabase Auth jika nanti dibutuhkan.
 6. [ ] **Skala besar (tunda)**: Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
 - Verifikasi: `npm run typecheck`, **229 test**, `npm run build`, `bash -n deploy/*.sh`, CI workflow.
+
+## 2027-01-02 — Workflow deploy situs dijadikan manual
+
+- Keputusan: **Cloudflare Pages tidak dibutuhkan saat ini**. Dashboard/worker/backup Adsterra berjalan di VPS; `mebeltech.com` adalah situs Next.js eksternal; situs di folder `sites/` masih contoh (`demo: true`) dengan snippet fixture.
+- `.github/workflows/deploy-sites.yml` diubah: trigger `push` dihapus, tersisa **`workflow_dispatch` manual**. Auto-deploy push dihentikan sampai `CLOUDFLARE_API_TOKEN` memiliki izin Cloudflare Pages:Edit dan ada situs produksi nyata.
+- CI (`ci.yml`), dashboard Pages (`deploy-dashboard-pages.yml`), dan Oracle grabber tetap berjalan normal.
+- Dokumentasi diselaraskan: `README.md`, `docs/architecture.md`, `docs/ad-injection.md`, `docs/deploy-vps.md`, `docs/handoff-dashboard-adsterra.md`, `docs/implementation-history.md`.

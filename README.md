@@ -254,7 +254,7 @@ ads/registry/adsterra/   snippet iklan (saat ini fixture) — hanya diubah manus
 sites/                   situs statis: example-tech.com (active), example-life.com (pending_approval)
 fixtures/                data JSON deterministik untuk mode fixture
 scripts/                 gen-fixtures.mjs, demo.ts, demo-phase1.ts, demo-phase2.ts, demo-phase3.ts, oracle-grab.sh
-.github/workflows/       ci.yml (typecheck → test → build), deploy-sites.yml (validate → build → deploy Cloudflare Pages),
+.github/workflows/       ci.yml (typecheck → test → build), deploy-sites.yml (manual workflow_dispatch: validate → build → deploy Cloudflare Pages),
                          deploy-dashboard-pages.yml, oracle-grab.yml
 tests/                   217 unit test (vitest), termasuk test Playwright nyata (skip otomatis bila Chromium tidak ada)
 deploy/                  setup-vps.sh, adsterra-worker.service, adsterra-dashboard.service,

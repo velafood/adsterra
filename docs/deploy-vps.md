@@ -1,6 +1,6 @@
 # Panduan Deploy di VPS (Vultr Singapore / Ubuntu 24.04)
 
-Panduan langkah demi langkah menjalankan **worker + dashboard + SQLite** di VPS. Situs statis tetap di-deploy ke Cloudflare Pages lewat GitHub Actions (bukan dari VPS). Semua berkas deploy ada di folder `deploy/`.
+Panduan langkah demi langkah menjalankan **worker + dashboard + SQLite** di VPS. Situs statis (bila nanti dipublikasikan) di-deploy ke Cloudflare Pages lewat workflow GitHub Actions manual `deploy-sites.yml` (bukan dari VPS; auto-deploy push sedang dinonaktifkan). Semua berkas deploy ada di folder `deploy/`.
 
 Arsitektur di VPS:
 

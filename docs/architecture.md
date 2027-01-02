@@ -183,7 +183,7 @@ Aturan: dedupe via `alerts_sent`; `--dry-run` tidak menandai; daily digest menan
 - Kinerja: navigasi `domcontentloaded` + settle 150 ms (tidak menunggu script iklan lambat), flag Chromium ringan (`--disable-gpu`, `--disable-background-networking`, `--mute-audio`, dll.), dan verifikasi halaman paralel per situs via `VERIFY_CONCURRENCY` (default 3; `site verify --concurrency N`; worker memakai nilai config). Hasil tetap terurut sesuai manifest.
 
 ### CI/CD
-`.github/workflows/deploy-sites.yml`: `npm ci` → `site validate` → `site build` → deploy tiap folder `dist-sites/*/` ke Cloudflare Pages (`wrangler pages deploy`, project name = domain dengan titik diganti `-`). Butuh secrets `CLOUDFLARE_API_TOKEN` & `CLOUDFLARE_ACCOUNT_ID` dan project Pages yang sudah dibuat (atau dibuat otomatis oleh wrangler).
+`.github/workflows/deploy-sites.yml`: `npm ci` → `site validate` → `site build` → deploy tiap folder `dist-sites/*/` ke Cloudflare Pages (`wrangler pages deploy`, project name = domain dengan titik diganti `-`). Butuh secrets `CLOUDFLARE_API_TOKEN` & `CLOUDFLARE_ACCOUNT_ID` dan project Pages yang sudah dibuat (atau dibuat otomatis oleh wrangler). **Saat ini trigger push dinonaktifkan** (hanya `workflow_dispatch` manual) karena token Pages belum valid dan situs repo masih demo.
 
 ## 8. Phase 3 — Analytics, rekomendasi & dashboard
 

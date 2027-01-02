@@ -86,7 +86,7 @@ Ringkasan konteks dan status terbaru untuk agent AI yang bekerja di VPS Contabo.
    journalctl -u adsterra-dashboard -n 30 --no-pager
    tailscale serve status
    ```
-2. **Tunggu domain Adsterra approved**: setelah user punya domain/placement asli, bantu isi `sites/<domain>/site.config.json`, konten `content/posts/*.md`, minta user menyalin snippet asli ke registry, lalu `site validate`, `site build`, `site activate`, push (GitHub Actions deploy Cloudflare Pages), dan `site verify --site <domain>`.
+2. **Tunggu domain Adsterra approved**: setelah user punya domain/placement asli, bantu isi `sites/<domain>/site.config.json`, konten `content/posts/*.md`, minta user menyalin snippet asli ke registry, lalu `site validate`, `site build`, `site activate`, jalankan manual workflow `deploy-sites.yml` (setelah token Cloudflare Pages valid), dan `site verify --site <domain>`.
 3. **Sinkronisasi data live** setelah ada domain/placement: `sync inventory`, `sync stats`, `sync subids`, lalu cek laporan/analytics/dashboard worker. API key sudah live; saat ini 0 domains.
 4. **Akses dashboard**: cukup lewat **Tailscale Serve port 8446**; tidak perlu domain publik/Caddy/Cloudflare Tunnel. Jangan buka port 8787 ke publik.
 5. **Backup/restore**: backup harian sudah berjalan; **uji restore ditunda sampai data live Adsterra sudah masuk** (keputusan user 29 Des 2026). Sebelum itu cukup pastikan backup harian sukses dan monitor disk.

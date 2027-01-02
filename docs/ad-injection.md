@@ -179,7 +179,9 @@ Agent **tidak boleh / tidak perlu**:
 
 ## CI/CD — GitHub Actions + Cloudflare Pages
 
-Workflow `deploy-sites.yml` (on push ke `main` yang menyentuh `sites/**`, `ads/registry/**`, `src/site/**`):
+Workflow `deploy-sites.yml` **saat ini hanya manual (`workflow_dispatch`)**; auto-deploy on push dinonaktifkan sementara karena `CLOUDFLARE_API_TOKEN` belum punya izin Cloudflare Pages:Edit dan situs di repo masih contoh/demo. Jalankan lewat tab Actions → *Run workflow*.
+
+Langkah workflow:
 1. `npm ci`
 2. `npx tsx src/cli.ts site validate`
 3. `npx tsx src/cli.ts site build`
@@ -196,5 +198,5 @@ Persiapan sekali saja:
 2. Daftarkan domain di dashboard Adsterra → tunggu approval.
 3. Buat ad unit di Adsterra → salin snippet ke `ads/registry/adsterra/<placementId>.html` (ganti fixture bila ada).
 4. `site activate <domain> --domain-id <id> --placement <slot>=<placementId> ...` (tambahkan `deployUrl` manual di `site.config.json` bila perlu).
-5. Commit & push → GitHub Actions build + deploy.
+5. Commit & push, lalu jalankan manual workflow `Validate, build & deploy sites` (Actions → Run workflow) setelah secret Cloudflare Pages valid.
 6. Verifikasi: `site verify --site <domain> --notify` atau tunggu worker job harian `verify-sites`; cek `site history`.

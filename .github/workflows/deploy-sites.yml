@@ -1,16 +1,9 @@
 name: Validate, build & deploy sites
 
+# Auto-deploy on push dinonaktifkan sementara (2 Jan 2027): secret CLOUDFLARE_API_TOKEN
+# belum punya izin Cloudflare Pages:Edit (Authentication error 10000), dan situs di
+# repo masih contoh/demo. Jalankan manual via workflow_dispatch setelah token diperbaiki.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "sites/**"
-      - "ads/registry/**"
-      - "src/site/**"
-      - "src/cli.ts"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/deploy-sites.yml"
   workflow_dispatch:
 
 concurrency:
