@@ -44,10 +44,10 @@ Pemilik memakai akun Tailscale yang sama (`bee7rafiud@`), jadi tidak perlu share
 
 1. Install aplikasi **Tailscale** dari Play Store, login akun yang sama, aktifkan VPN toggle.
 2. Buka Chrome ke **https://ruang-vps.tail3da299.ts.net:8446/**
-3. Login Basic Auth sesuai kredensial dashboard Anda.
+3. Login di halaman `/login` dengan username, password, dan **kode 6 digit Google Authenticator** (atau Basic Auth selama MFA belum diaktifkan).
 4. Jika nama `.ts.net` tidak resolve: aktifkan **Use Tailscale DNS/MagicDNS** di aplikasi Tailscale Android. Jangan memakai Tailscale bersamaan dengan VPN lain di Android.
 
-Catatan: `tailscale serve status` di VPS membuktikan mapping 8446 → 8787 aktif; request tanpa auth mendapat HTTP 401 dari dashboard (berarti proxy bekerja). Jangan menjalankan `tailscale serve reset`.
+Catatan: `tailscale serve status` di VPS membuktikan mapping 8446 → 8787 aktif; request tanpa auth mendapat redirect `/login` (MFA) atau HTTP 401 (Basic Auth), tanda proxy bekerja. Jangan menjalankan `tailscale serve reset`.
 
 ## Berbagi akses ke 3 user total (Anda + 2 teman)
 
@@ -64,15 +64,24 @@ Paket **Tailscale Personal gratis** mendukung sampai **6 user**, jadi 3 user ter
    - Buka link undangan dan terima share node `ruang-vps`.
    - Pastikan Tailscale aktif, lalu buka:
      **https://ruang-vps.tail3da299.ts.net:8446/**
-   - Login Basic Auth dengan **kredensial dashboard masing-masing**.
-6. Di sisi Anda, `.env` sudah memiliki baris `DASHBOARD_USERS=` (kosong). Isi 3 pasang kredensial dipisah koma, contoh:
-   ```bash
-   DASHBOARD_USERS=owner:passwordOwner,rekan1:passwordRekan1,rekan2:passwordRekan2
-   ```
-   Lalu restart: `sudo systemctl restart adsterra-dashboard`.
+   - Login dengan **kredensial dashboard masing-masing** + kode Google Authenticator saat MFA aktif.
+6. Di sisi Anda, `.env` sudah memiliki baris kosong `DASHBOARD_USERS=`, `DASHBOARD_TOTP_SECRETS=`, dan `DASHBOARD_SESSION_SECRET=`. Isi:
+   - 3 akun: `DASHBOARD_USERS=owner:passwordOwner,rekan1:passwordRekan1,rekan2:passwordRekan2`
+   - 3 secret TOTP (username harus sama persis):
+     ```bash
+     npx tsx src/cli.ts totp generate owner
+     npx tsx src/cli.ts totp generate rekan1
+     npx tsx src/cli.ts totp generate rekan2
+     ```
+     gabungkan hasilnya: `DASHBOARD_TOTP_SECRETS=owner:BASE32_OWNER,rekan1:BASE32_REKAN1,rekan2:BASE32_REKAN2`
+     lalu masukkan secret masing-masing ke Google Authenticator (scan QR dari otpauth URI atau ketik manual).
+   - kunci sesi: `DASHBOARD_SESSION_SECRET=<hasil openssl rand -hex 32>`
+   - Restart: `sudo systemctl restart adsterra-dashboard`.
    - `DASHBOARD_USERS` meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD` lama.
-   - Bagikan masing-masing kredensial lewat jalur pribadi/password manager, jangan commit ke repo/chat.
+   - Bagikan masing-masing kredensial + secret TOTP lewat jalur pribadi/password manager, jangan commit ke repo/chat.
+   - Sesi login berupa cookie HttpOnly (12 jam); tersedia tombol/link **Logout** di topbar.
    - Jika satu user gagal login berulang, rate limit mengunci kombinasi user+klien tersebut saja (user lain tetap bisa masuk).
+   - Jika kredensial user bocor: cabut share Tailscale user tersebut, hapus entri user dari `DASHBOARD_USERS` **dan** `DASHBOARD_TOTP_SECRETS`, lalu restart service; sesi lama user itu otomatis tidak valid karena user tidak ada lagi.
    - Setelah diisi, verifikasi service `active` dan login dari browser Android masing-masing.
 
 Dengan node sharing, teman hanya menerima akses ke mesin `ruang-vps`, bukan seluruh perangkat di tailnet Anda. Shared node juga default-nya quarantined (tidak bisa memulai koneksi keluar).

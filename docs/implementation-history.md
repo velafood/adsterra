@@ -194,3 +194,23 @@ Catatan kronologis perubahan besar agar konteks dan keputusan mudah dilacak. Det
 4. [ ] **Monthly report / audit login / site factory lanjutan** — opsional sesuai kebutuhan.
 5. [ ] **Skala besar (tunda)** — Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
 - Verifikasi: `npm run typecheck`, **239 test**, `npm run build`, restart worker VPS.
+
+## 2027-01-02 — MFA Google Authenticator (TOTP) + session login dashboard
+
+- `src/auth/totp.ts`: implementasi TOTP RFC 6238 (HMAC-SHA1, 6 digit, period 30s, window ±1), generate secret Base32, `otpauth://` URI builder, verifikasi `timingSafeEqual`.
+- Config/env: `DASHBOARD_TOTP_SECRETS` (`user:BASE32,...`, username harus cocok dengan `DASHBOARD_USERS`/single user) + `DASHBOARD_SESSION_SECRET` wajib saat MFA aktif; `loadConfig` memvalidasi kelengkapan user/secret.
+- CLI: `npx tsx src/cli.ts totp generate <username> [--issuer ...]` untuk membuat secret + otpauth URI per user.
+- Server dashboard:
+  - Saat MFA aktif: route publik `/login` (form GET/POST username+password+kode TOTP) dan `/logout`; request lain wajib cookie sesi HMAC-SHA256 (12 jam, HttpOnly, SameSite=Lax, Secure di HTTPS), API tanpa sesi → 401 JSON, halaman → 303 `/login?next=...`.
+  - Rate limit login gagal per user+klien tetap berlaku untuk form MFA; pesan error tidak membedakan faktor yang salah; link Logout muncul di topbar; runtime info menampilkan status MFA.
+  - Saat MFA belum dikonfigurasi, fallback Basic Auth lama tetap berjalan.
+- `.env` VPS ditambahkan placeholder kosong `DASHBOARD_TOTP_SECRETS=` dan `DASHBOARD_SESSION_SECRET=` (service tetap Basic Auth sampai diisi); `.env.example` diperbarui.
+- Test baru `tests/totp.test.ts` (vektor RFC 6238, window, Base32, URI), `tests/config.test.ts` (validasi MFA), `tests/dashboard.test.ts` (login MFA, cookie, expiry, rate limit, logout).
+- Dokumentasi: `README.md`, `docs/architecture.md`, `docs/tailscale-dashboard-access.md`, `docs/implementation-history.md`, `AGENTS.md`.
+
+### Backlog terkini
+1. [ ] **Isi 3 akun + TOTP + session secret di `.env`**, restart `adsterra-dashboard`, uji login Android masing-masing user.
+2. [ ] **Backup offsite R2** — kode/timer siap; aktif setelah `rclone` dipasang dan `R2_*` diisi di `.env`.
+3. [ ] **Per-user audit log / session revocation** — opsional lanjutan.
+4. [ ] **Skala besar (tunda)** — Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
+- Verifikasi: `npm run typecheck`, **245 test**, `npm run build`, restart dashboard VPS (mode Basic Auth lama tetap jalan sampai MFA diisi).

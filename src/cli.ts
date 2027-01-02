@@ -10,6 +10,7 @@ import { EXPORT_DATASETS, exportPortfolioCsv, type ExportDataset } from "./analy
 import { formatPortfolioReport } from "./analytics/format.js";
 import { buildPortfolioReport, resolvePortfolioDates } from "./analytics/portfolio.js";
 import { runtimeInfoFromConfig } from "./dashboard/ops.js";
+import { buildTotpUri, generateTotpSecret } from "./auth/totp.js";
 import { resolveDashboardAuth, startDashboardServer } from "./dashboard/server.js";
 import { dispatchAlerts } from "./alerts/dispatch.js";
 import {
@@ -1243,6 +1244,14 @@ async function main(): Promise<void> {
             config.dashboardUser,
             config.dashboardPassword,
             config.dashboardUsers,
+            {
+              ...(config.dashboardTotpSecrets
+                ? { totpSecrets: config.dashboardTotpSecrets }
+                : {}),
+              ...(config.dashboardSessionSecret
+                ? { sessionSecret: config.dashboardSessionSecret }
+                : {}),
+            },
           );
     const db = openDatabase(config.databasePath);
     let server: Awaited<ReturnType<typeof startDashboardServer>>;
@@ -1281,6 +1290,27 @@ async function main(): Promise<void> {
     await server.close();
     db.close();
   });
+
+  // ---- totp (Google Authenticator helper) ---------------------------------
+  program
+    .command("totp")
+    .description("Google Authenticator TOTP helper")
+    .command("generate")
+    .description("generate a Base32 secret + otpauth URI for a dashboard user")
+    .argument("<username>", "dashboard username (must match DASHBOARD_USERS)")
+    .option("--issuer <issuer>", "issuer label shown in Google Authenticator", "Adsterra Dashboard")
+    .action((username: string, local: OptionValues) => {
+      const secret = generateTotpSecret();
+      const issuer = typeof local.issuer === "string" ? local.issuer : "Adsterra Dashboard";
+      const uri = buildTotpUri({ secret, username, issuer });
+      console.log(`User        : ${username}`);
+      console.log(`Secret      : ${secret}`);
+      console.log(`otpauth URI : ${uri}`);
+      console.log("");
+      console.log("Tambahkan ke .env (gabungkan dengan user lain, pisah koma):");
+      console.log(`DASHBOARD_TOTP_SECRETS=${username}:${secret}`);
+      console.log("Jangan commit atau tampilkan secret ini di log publik.");
+    });
 
   // ---- worker -------------------------------------------------------------
   addCommonOptions(

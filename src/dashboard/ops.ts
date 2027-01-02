@@ -124,6 +124,7 @@ export interface DashboardRuntimeInfo {
   statsSyncIntervalMinutes?: number;
   workerRetryDelayMs?: number;
   usdIdrRate?: number | null;
+  mfaEnabled?: boolean;
 }
 
 export type HealthSeverity = "ok" | "warning" | "critical";
@@ -180,6 +181,7 @@ export function runtimeInfoFromConfig(config: AppConfig): DashboardRuntimeInfo {
     statsSyncIntervalMinutes: config.statsSyncIntervalMinutes,
     workerRetryDelayMs: config.workerRetryDelayMs,
     usdIdrRate: config.usdIdrRate ?? null,
+    mfaEnabled: Boolean(config.dashboardTotpSecrets),
   };
 }
 

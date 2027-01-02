@@ -27,6 +27,7 @@ import {
   renderTrendChart,
   type SiteListRow,
 } from "../src/dashboard/render.js";
+import { generateTotpCode, generateTotpSecret } from "../src/auth/totp.js";
 import { buildStatusSnapshot } from "../src/dashboard/ops.js";
 import {
   resolveDashboardAuth,
@@ -332,6 +333,17 @@ describe("dashboard render functions", () => {
     ];
     expect(resolveDashboardAuth("admin", "secret", users)).toEqual({ users });
     expect(resolveDashboardAuth(undefined, undefined, users)).toEqual({ users });
+    expect(
+      resolveDashboardAuth("alice", "one", users, {
+        totpSecrets: { alice: "JBSWY3DPEHPK3PXP" },
+        sessionSecret: "session",
+      }),
+    ).toMatchObject({ users, sessionSecret: "session" });
+    expect(() =>
+      resolveDashboardAuth("alice", "one", users, {
+        totpSecrets: { alice: "JBSWY3DPEHPK3PXP" },
+      }),
+    ).toThrow(/DASHBOARD_SESSION_SECRET/);
   });
 });
 
@@ -1006,6 +1018,172 @@ describe("dashboard HTTP server", () => {
       expect(await ok.text()).toContain("Portfolio Overview");
     } finally {
       await authServer.close();
+    }
+  });
+
+  it("enforces MFA login via Google Authenticator TOTP and session cookie", async () => {
+    const secretAlice = generateTotpSecret();
+    const secretBob = generateTotpSecret();
+    const clock = NOW.getTime();
+    const mfaServer = await startDashboardServer({
+      db,
+      port: 0,
+      now: () => new Date(clock),
+      runtime: { transport: "live", mfaEnabled: true },
+      auth: {
+        users: [
+          { username: "alice", password: "alice-pw" },
+          { username: "bob", password: "bob-pw" },
+        ],
+        totpSecrets: { alice: secretAlice, bob: secretBob },
+        sessionSecret: "test-session-secret",
+        sessionTtlMs: 60_000,
+      },
+    });
+    try {
+      const root = await fetch(`${mfaServer.url}/`, { redirect: "manual" });
+      expect(root.status).toBe(303);
+      expect(root.headers.get("location")).toBe("/login?next=%2F");
+
+      const apiUnauth = await fetch(`${mfaServer.url}/api/health`);
+      expect(apiUnauth.status).toBe(401);
+      expect(await apiUnauth.json()).toEqual({ error: "Login required" });
+
+      const loginPage = await fetch(`${mfaServer.url}/login`);
+      expect(loginPage.status).toBe(200);
+      const loginHtml = await loginPage.text();
+      expect(loginHtml).toContain('action="/login"');
+      expect(loginHtml).toContain("Google Authenticator");
+      expect(loginHtml).toContain('name="totp"');
+
+      const code = generateTotpCode(secretAlice, clock);
+      const loginRes = await fetch(`${mfaServer.url}/login`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          username: "alice",
+          password: "alice-pw",
+          totp: code,
+          next: "/",
+        }).toString(),
+      });
+      expect(loginRes.status).toBe(303);
+      expect(loginRes.headers.get("location")).toBe("/");
+      const setCookie = loginRes.headers.get("set-cookie") ?? "";
+      expect(setCookie).toContain("adsterra_session=");
+      expect(setCookie).toContain("HttpOnly");
+      expect(setCookie).toContain("SameSite=Lax");
+      expect(setCookie).toContain("Max-Age=60");
+      const cookie = setCookie.split(";")[0]!;
+
+      const health = await fetch(`${mfaServer.url}/api/health`, { headers: { cookie } });
+      expect(health.status).toBe(200);
+      expect(await health.json()).toMatchObject({ ok: true });
+      const overview = await fetch(`${mfaServer.url}/`, { headers: { cookie } });
+      expect(overview.status).toBe(200);
+      const overviewHtml = await overview.text();
+      expect(overviewHtml).toContain("Portfolio Overview");
+      expect(overviewHtml).toContain('href="/logout"');
+
+      const wrongRes = await fetch(`${mfaServer.url}/login`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          username: "alice",
+          password: "alice-pw",
+          totp: "000000",
+          next: "/",
+        }).toString(),
+      });
+      expect(wrongRes.status).toBe(401);
+      expect(await wrongRes.text()).toContain(
+        "Username, password, atau kode Google Authenticator salah",
+      );
+
+      const logout = await fetch(`${mfaServer.url}/logout`, {
+        headers: { cookie },
+        redirect: "manual",
+      });
+      expect(logout.status).toBe(303);
+      expect(logout.headers.get("location")).toBe("/login");
+      expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
+    } finally {
+      await mfaServer.close();
+    }
+  });
+
+  it("expires MFA sessions and rate-limits failed TOTP logins", async () => {
+    const secret = generateTotpSecret();
+    let clock = NOW.getTime();
+    const expiringServer = await startDashboardServer({
+      db,
+      port: 0,
+      now: () => new Date(clock),
+      auth: {
+        users: [{ username: "alice", password: "alice-pw" }],
+        totpSecrets: { alice: secret },
+        sessionSecret: "test-session-secret",
+        sessionTtlMs: 60_000,
+      },
+      authRateLimit: { maxFailures: 2, windowMs: 60_000, lockoutMs: 10_000 },
+    });
+    try {
+      const login = await fetch(`${expiringServer.url}/login`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          username: "alice",
+          password: "alice-pw",
+          totp: generateTotpCode(secret, clock),
+          next: "/status",
+        }).toString(),
+      });
+      expect(login.status).toBe(303);
+      expect(login.headers.get("location")).toBe("/status");
+      const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0]!;
+      expect((await fetch(`${expiringServer.url}/api/health`, { headers: { cookie } })).status).toBe(
+        200,
+      );
+      clock += 61_000;
+      expect((await fetch(`${expiringServer.url}/api/health`, { headers: { cookie } })).status).toBe(
+        401,
+      );
+
+      const badBody = () =>
+        new URLSearchParams({
+          username: "alice",
+          password: "alice-pw",
+          totp: "000000",
+          next: "/",
+        }).toString();
+      const firstBad = await fetch(`${expiringServer.url}/login`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: badBody(),
+      });
+      expect(firstBad.status).toBe(401);
+      const secondBad = await fetch(`${expiringServer.url}/login`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: badBody(),
+      });
+      expect(secondBad.status).toBe(429);
+      expect(secondBad.headers.get("retry-after")).toBe("10");
+      const lockedGood = await fetch(`${expiringServer.url}/login`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          username: "alice",
+          password: "alice-pw",
+          totp: generateTotpCode(secret, clock),
+          next: "/",
+        }).toString(),
+      });
+      expect(lockedGood.status).toBe(429);
+    } finally {
+      await expiringServer.close();
     }
   });
 

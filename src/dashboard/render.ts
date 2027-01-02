@@ -80,6 +80,10 @@ tr:last-child td { border-bottom:none; }
 .badge-ok, .badge-ready, .badge-success { color:var(--good); }
 .badge-missing, .badge-invalid, .badge-unset, .badge-error, .badge-expired { color:var(--bad); }
 .badge-never { color:var(--muted); }
+.login-form { max-width:380px; display:grid; gap:.75rem; }
+.login-form label { display:grid; gap:.25rem; font-size:.85rem; color:var(--muted); }
+.login-form input { background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:6px; padding:.45rem .55rem; font:inherit; }
+.login-form button { background:var(--accent); color:#fff; border:1px solid var(--accent); border-radius:6px; padding:.5rem .75rem; font:inherit; cursor:pointer; justify-self:start; }
 .checks { list-style:none; padding:0; margin:.45rem 0; display:flex; flex-wrap:wrap; gap:.3rem; }
 .check { font-size:.75rem; padding:.08rem .45rem; border-radius:999px; border:1px solid var(--border); }
 .check-ok { color:var(--good); } .check-fail { color:var(--bad); } .check-na { color:var(--muted); }
@@ -145,6 +149,7 @@ export function dashboardLayout(opts: {
       ${navItem("alerts", "/alerts", "Alerts")}
       ${navItem("changes", "/changes", "Changes")}
       ${navItem("status", "/status", "Status")}
+      ${opts.runtime?.mfaEnabled ? `<a href="/logout">Logout</a>` : ""}
     </nav>
   </header>
   <main>
@@ -953,6 +958,7 @@ export function renderStatusPage(
         <tr><td>Interval sync-stats</td><td>${snapshot.runtime.statsSyncIntervalMinutes !== undefined ? `${snapshot.runtime.statsSyncIntervalMinutes} menit` : "—"}</td></tr>
         <tr><td>Worker retry delay</td><td>${snapshot.runtime.workerRetryDelayMs !== undefined ? `${Math.round(snapshot.runtime.workerRetryDelayMs / 1000)} detik` : "—"}</td></tr>
         <tr><td>Kurs USD/IDR</td><td>${snapshot.runtime.usdIdrRate !== undefined && snapshot.runtime.usdIdrRate !== null ? `Rp ${snapshot.runtime.usdIdrRate.toLocaleString("id-ID")}/USD` : "tidak diatur"}</td></tr>
+        <tr><td>MFA Google Authenticator</td><td>${snapshot.runtime.mfaEnabled ? "aktif (login + session cookie)" : "nonaktif"}</td></tr>
       </tbody></table></div>`
     : `<p class="empty">Runtime info tidak tersedia.</p>`;
 
@@ -1319,6 +1325,37 @@ export function renderPlacementDetailPage(opts: {
     body,
     ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
     ...(opts.runtime !== undefined ? { runtime: opts.runtime } : {}),
+  });
+}
+
+export function renderLoginPage(
+  opts: { error?: string; username?: string; next?: string; generatedAt?: string } = {},
+): string {
+  const body = `
+    <h1>Login Dashboard</h1>
+    <div class="panel">
+      ${opts.error ? `<p class="notice">${esc(opts.error)}</p>` : ""}
+      <form class="login-form" method="post" action="/login">
+        <input type="hidden" name="next" value="${esc(opts.next ?? "/")}">
+        <label>Username
+          <input type="text" name="username" autocomplete="username" value="${esc(opts.username ?? "")}" required>
+        </label>
+        <label>Password
+          <input type="password" name="password" autocomplete="current-password" required>
+        </label>
+        <label>Kode Google Authenticator
+          <input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        </label>
+        <button type="submit">Masuk</button>
+      </form>
+      <p class="empty">Masukkan kode 6 digit dari Google Authenticator.</p>
+    </div>
+  `;
+  return dashboardLayout({
+    title: "Login",
+    active: "overview",
+    body,
+    ...(opts.generatedAt !== undefined ? { generatedAt: opts.generatedAt } : {}),
   });
 }
 

@@ -95,6 +95,7 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 | `/changes` | Riwayat perubahan inventory (`inventory_changes`) |
 | `/status` | Operasional: health warning (job error, sync stale, token expiry, error API 401/403, belum ada domain, backup lokal/verifikasi/offsite, disk VPS low space), runtime info non-rahasia (transport live/fixture, API key terkonfigurasi ya/tidak, Telegram, quiet hours, concurrency, kurs USD/IDR), status 7 job worker, lease, token expiry, ringkasan API 24 jam, freshness data, progres target revenue bulanan (`monthly_revenue_target_usd`) + proyeksi akhir bulan run-rate + estimasi IDR opsional (`USD_IDR_RATE`), status Backup & Restore (backup lokal terakhir, verifikasi, upload offsite R2), pemakaian disk VPS |
 | `/api-log` | Audit log panggilan API (`?errors=1` untuk hanya error) |
+| `/login`, `/logout` | Login MFA (username + password + kode Google Authenticator) dan logout session (aktif saat `DASHBOARD_TOTP_SECRETS` diisi) |
 | `/api/health` | JSON status server & jumlah baris DB |
 | `/api/status` | JSON snapshot operasional (jobs, locks, token, API summary, counts, target, runtime, health) |
 | `/api/alerts` | JSON riwayat alert terkirim (`?limit=`) |
@@ -103,7 +104,11 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 | `/api/portfolio?...` | JSON laporan portofolio (parameter sama dengan `/`, plus `domain=` dan `placement=`) |
 | `/export.csv?dataset=sites|placements|countries|subids|daily&...` | Download CSV; mendukung filter `domain=` dan `placement=` |
 
-Keamanan: read-only (hanya GET/HEAD), bind default `127.0.0.1`, security headers + CSP tanpa JS, opsional **Basic Auth multi-user** via `DASHBOARD_USERS` (format `user1:pass1,user2:pass2`; meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD` legacy; flag `--no-auth` untuk menonaktifkan), plus **rate limit percobaan login gagal per user** (default 10 kegagalan / 5 menit → lockout 5 menit, HTTP 429 + `Retry-After`). Untuk akses publik gunakan reverse proxy (Nginx/Caddy) + HTTPS; untuk akses internal 3 user direkomendasikan Tailscale Serve.
+Keamanan: read-only (hanya GET/HEAD; POST hanya `/login` saat MFA aktif), bind default `127.0.0.1`, security headers + CSP tanpa JS. Auth mendukung:
+- **Basic Auth multi-user** via `DASHBOARD_USERS` (format `user1:pass1,user2:pass2`; meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD` legacy; flag `--no-auth` untuk menonaktifkan) — fallback jika MFA tidak dikonfigurasi.
+- **MFA Google Authenticator (TOTP)** via `DASHBOARD_TOTP_SECRETS` + `DASHBOARD_SESSION_SECRET`: login page `/login` (username, password, kode 6 digit), session cookie HMAC `HttpOnly; SameSite=Lax; Secure` (12 jam), `/logout`. Generate secret per user: `npx tsx src/cli.ts totp generate <username>`.
+- **Rate limit percobaan login gagal per user** (default 10 kegagalan / 5 menit → lockout 5 menit, HTTP 429 + `Retry-After`).
+Untuk akses publik gunakan reverse proxy (Nginx/Caddy) + HTTPS; untuk akses internal 3 user direkomendasikan Tailscale Serve.
 
 **LIVE vs DEMO:** topbar menampilkan badge `LIVE` atau `DEMO/FIXTURE` sesuai transport runtime; mode fixture menampilkan banner peringatan. Situs dengan `demo: true` di `site.config.json` (`sites/example-*`) disembunyikan dari `/sites` dan `/readiness` saat dashboard live, sehingga data contoh tidak tercampur dengan akun Adsterra asli; mode fixture/static Pages tetap menampilkannya dengan badge `DEMO`.
 
@@ -144,6 +149,7 @@ Semua threshold bisa di-override lewat `buildRecommendations(report, options)`.
 | `worker [--once]` | Loop scheduler (sync stats, inventory, daily & weekly report, token check, prune, verify-sites) |
 | `analytics report/export` | Laporan portofolio multi-situs + rekomendasi optimasi; export CSV per dataset |
 | `dashboard` | Menjalankan dashboard web read-only (Phase 3) |
+| `totp generate <username>` | Generate secret Base32 + otpauth URI Google Authenticator untuk user dashboard |
 
 ## Worker scheduler
 
@@ -204,8 +210,10 @@ Perilaku scheduler:
 | `VERIFY_CONCURRENCY` | `3` | Jumlah halaman diverifikasi paralel per situs (1–16); perkiraan: 1–2 vCPU/2 GB → 2–3, 2 vCPU/4 GB → 4–6, 4 vCPU/8 GB → 8–12 |
 | `DASHBOARD_HOST` | `127.0.0.1` | Bind host dashboard |
 | `DASHBOARD_PORT` | `8787` | Port dashboard |
-| `DASHBOARD_USERS` | – | Basic Auth multi-user `user1:pass1,user2:pass2` (opsional; meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD`) |
-| `DASHBOARD_USER`, `DASHBOARD_PASSWORD` | – | Basic Auth satu user (opsional; fallback lama bila `DASHBOARD_USERS` kosong) |
+| `DASHBOARD_USERS` | – | Akun dashboard `user1:pass1,user2:pass2` (opsional; meng-override `DASHBOARD_USER`/`DASHBOARD_PASSWORD`) |
+| `DASHBOARD_TOTP_SECRETS` | – | Secret Google Authenticator per user `user1:BASE32,user2:BASE32`; mengaktifkan MFA + login page + session cookie; username harus cocok dengan `DASHBOARD_USERS` |
+| `DASHBOARD_SESSION_SECRET` | – | Wajib saat `DASHBOARD_TOTP_SECRETS` aktif; kunci HMAC cookie sesi (mis. `openssl rand -hex 32`) |
+| `DASHBOARD_USER`, `DASHBOARD_PASSWORD` | – | Auth satu user fallback lama bila `DASHBOARD_USERS` kosong |
 | `USD_IDR_RATE` | – | Opsional; kurs display-only untuk estimasi Rupiah di dashboard (tanpa call API eksternal) |
 | `BACKUP_DIR` | `/home/adsterra/backups` | Direktori sidecar backup yang dibaca job `system-health` (dan default script backup) |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | – | Opsional; upload backup SQLite harian ke Cloudflare R2 via `rclone` |

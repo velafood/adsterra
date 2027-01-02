@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assertLiveReady, loadConfig } from "../src/config.js";
 import { AdsterraConfigError } from "../src/adsterra/errors.js";
+import { generateTotpSecret } from "../src/auth/totp.js";
 
 describe("loadConfig", () => {
   it("defaults to fixture mode when no API key is configured", () => {
@@ -120,6 +121,54 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ DASHBOARD_USERS: "alice:" })).toThrow(AdsterraConfigError);
     expect(() => loadConfig({ DASHBOARD_USERS: ":pass" })).toThrow(AdsterraConfigError);
     expect(() => loadConfig({ DASHBOARD_USERS: "alice:a,Alice:b" })).toThrow(AdsterraConfigError);
+  });
+
+  it("parses MFA TOTP secrets and requires session secret + matching users", () => {
+    const secretA = generateTotpSecret();
+    const secretB = generateTotpSecret();
+    const config = loadConfig({
+      DASHBOARD_USERS: "alice:pw1,bob:pw2",
+      DASHBOARD_TOTP_SECRETS: `alice:${secretA},bob:${secretB}`,
+      DASHBOARD_SESSION_SECRET: "session-secret",
+    });
+    expect(config.dashboardTotpSecrets).toEqual({ alice: secretA, bob: secretB });
+    expect(config.dashboardSessionSecret).toBe("session-secret");
+
+    const single = loadConfig({
+      DASHBOARD_USER: "owner",
+      DASHBOARD_PASSWORD: "pw",
+      DASHBOARD_TOTP_SECRETS: `owner:${secretA}`,
+      DASHBOARD_SESSION_SECRET: "session-secret",
+    });
+    expect(single.dashboardTotpSecrets).toEqual({ owner: secretA });
+
+    expect(() =>
+      loadConfig({
+        DASHBOARD_USERS: "alice:pw1",
+        DASHBOARD_TOTP_SECRETS: `alice:${secretA}`,
+      }),
+    ).toThrow(/DASHBOARD_SESSION_SECRET/);
+    expect(() =>
+      loadConfig({
+        DASHBOARD_USERS: "alice:pw1,bob:pw2",
+        DASHBOARD_TOTP_SECRETS: `alice:${secretA}`,
+        DASHBOARD_SESSION_SECRET: "s",
+      }),
+    ).toThrow(/tidak memiliki secret/);
+    expect(() =>
+      loadConfig({
+        DASHBOARD_USERS: "alice:pw1",
+        DASHBOARD_TOTP_SECRETS: `alice:${secretA},bob:${secretB}`,
+        DASHBOARD_SESSION_SECRET: "s",
+      }),
+    ).toThrow(/tidak ada/);
+    expect(() =>
+      loadConfig({
+        DASHBOARD_USERS: "alice:pw1",
+        DASHBOARD_TOTP_SECRETS: "alice:not-base32!",
+        DASHBOARD_SESSION_SECRET: "s",
+      }),
+    ).toThrow(/tidak valid/);
   });
 
   it("parses optional USD_IDR_RATE with validation", () => {

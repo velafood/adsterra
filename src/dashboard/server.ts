@@ -1,7 +1,8 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import type { DashboardUser } from "../config.js";
+import { verifyTotpCode } from "../auth/totp.js";
 import { EXPORT_DATASETS, exportPortfolioCsv, type ExportDataset } from "../analytics/csv.js";
 import { buildPortfolioReport, resolvePortfolioDates } from "../analytics/portfolio.js";
 import {
@@ -32,6 +33,7 @@ import {
   renderChangesPage,
   renderDeploymentsPage,
   renderMessagePage,
+  renderLoginPage,
   renderOverviewPage,
   renderPlacementDetailPage,
   renderReadinessPage,
@@ -53,7 +55,15 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 export interface DashboardAuth {
   users: DashboardUser[];
+  /** When set, login requires a valid 6-digit TOTP for each user plus a session cookie. */
+  totpSecrets?: Record<string, string>;
+  sessionSecret?: string;
+  /** Session lifetime override (default 12 hours). */
+  sessionTtlMs?: number;
 }
+
+const SESSION_COOKIE_NAME = "adsterra_session";
+const DEFAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 export interface DashboardOptions {
   db: DatabaseSync;
@@ -147,6 +157,148 @@ function authenticateDashboard(
     }
   }
   return null;
+}
+
+function mfaEnabled(auth: DashboardAuth | null): auth is DashboardAuth & {
+  totpSecrets: Record<string, string>;
+  sessionSecret: string;
+} {
+  return Boolean(
+    auth &&
+      auth.sessionSecret &&
+      auth.totpSecrets &&
+      Object.keys(auth.totpSecrets).length > 0,
+  );
+}
+
+function parseCookieHeader(header: string | undefined): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!header) return cookies;
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index <= 0) continue;
+    const name = part.slice(0, index).trim();
+    const raw = part.slice(index + 1).trim();
+    if (!name) continue;
+    try {
+      cookies[name] = decodeURIComponent(raw);
+    } catch {
+      cookies[name] = raw;
+    }
+  }
+  return cookies;
+}
+
+function signSessionToken(
+  auth: DashboardAuth & { sessionSecret: string },
+  username: string,
+  nowMs: number,
+): { token: string; maxAgeSeconds: number } {
+  const ttlMs = auth.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
+  const payload = Buffer.from(
+    JSON.stringify({ u: username, exp: nowMs + ttlMs }),
+    "utf8",
+  ).toString("base64url");
+  const signature = createHmac("sha256", auth.sessionSecret)
+    .update(payload)
+    .digest("base64url");
+  return { token: `${payload}.${signature}`, maxAgeSeconds: Math.floor(ttlMs / 1000) };
+}
+
+function verifySessionToken(
+  auth: DashboardAuth & { sessionSecret: string; totpSecrets: Record<string, string> },
+  token: string | undefined,
+  nowMs: number,
+): string | null {
+  if (!token) return null;
+  const separator = token.lastIndexOf(".");
+  if (separator <= 0 || separator === token.length - 1) return null;
+  const payload = token.slice(0, separator);
+  const signature = token.slice(separator + 1);
+  const expected = createHmac("sha256", auth.sessionSecret)
+    .update(payload)
+    .digest("base64url");
+  const left = Buffer.from(signature);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      u?: unknown;
+      exp?: unknown;
+    };
+    if (typeof parsed.u !== "string" || typeof parsed.exp !== "number") return null;
+    if (!Number.isFinite(parsed.exp) || parsed.exp <= nowMs) return null;
+    const user = auth.users.find((entry) => entry.username === parsed.u);
+    if (!user) return null;
+    if (!auth.totpSecrets[user.username.toLowerCase()]) return null;
+    return user.username;
+  } catch {
+    return null;
+  }
+}
+
+function secureCookieSuffix(req: IncomingMessage): string {
+  const forwardedProto = req.headers["x-forwarded-proto"];
+  const proto =
+    typeof forwardedProto === "string"
+      ? forwardedProto.split(",")[0]?.trim().toLowerCase()
+      : undefined;
+  if (proto === "https") return "; Secure";
+  const hostHeader = req.headers.host ?? "";
+  const host = hostHeader.replace(/^\[/, "").replace(/\](:\d+)?$/, "").split(":")[0] ?? "";
+  if (!host || host === "127.0.0.1" || host === "localhost" || host === "::1") return "";
+  return "; Secure";
+}
+
+function buildSessionCookie(
+  req: IncomingMessage,
+  token: string,
+  maxAgeSeconds: number,
+): string {
+  return `${SESSION_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secureCookieSuffix(req)}`;
+}
+
+function buildClearSessionCookie(req: IncomingMessage): string {
+  return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureCookieSuffix(req)}`;
+}
+
+function safeNextPath(raw: string | null | undefined): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/";
+  if (raw.includes("\r") || raw.includes("\n")) return "/";
+  return raw;
+}
+
+async function readFormBody(req: IncomingMessage, maxBytes = 8192): Promise<URLSearchParams> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  await new Promise<void>((resolve, reject) => {
+    req.on("data", (chunk: Buffer | string) => {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buffer.length;
+      if (total > maxBytes) {
+        reject(new Error("Body terlalu besar"));
+        return;
+      }
+      chunks.push(buffer);
+    });
+    req.on("end", () => resolve());
+    req.on("error", reject);
+  });
+  return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
+}
+
+function sendRedirect(
+  res: ServerResponse,
+  location: string,
+  setCookie?: string,
+): void {
+  res.writeHead(303, {
+    ...SECURITY_HEADERS,
+    location,
+    "content-length": "0",
+    ...(setCookie ? { "set-cookie": setCookie } : {}),
+  });
+  res.end();
 }
 
 function parseTableQuery(params: URLSearchParams): TableQuery {
@@ -315,6 +467,29 @@ export function createDashboardHandler(
         }
       : null;
   const authFailures = new Map<string, { failures: number[]; lockedUntil: number }>();
+  const checkLockout = (key: string, nowMs: number): number => {
+    const state = authFailures.get(key);
+    if (!state || state.lockedUntil <= nowMs) return 0;
+    return Math.max(1, Math.ceil((state.lockedUntil - nowMs) / 1000));
+  };
+  const recordLimiterFailure = (key: string, nowMs: number): number => {
+    if (!authRateLimit) return 0;
+    let state = authFailures.get(key);
+    if (!state) {
+      state = { failures: [], lockedUntil: 0 };
+      authFailures.set(key, state);
+    }
+    state.failures = state.failures.filter(
+      (timestamp) => timestamp > nowMs - authRateLimit.windowMs,
+    );
+    state.failures.push(nowMs);
+    if (state.failures.length >= authRateLimit.maxFailures) {
+      state.failures = [];
+      state.lockedUntil = nowMs + authRateLimit.lockoutMs;
+      return Math.max(1, Math.ceil(authRateLimit.lockoutMs / 1000));
+    }
+    return 0;
+  };
 
   const send = (
     res: ServerResponse,
@@ -333,92 +508,29 @@ export function createDashboardHandler(
     res.end(req.method === "HEAD" ? undefined : body);
   };
 
-  const handle = (req: IncomingMessage, res: ServerResponse): void => {
+  const handleAsync = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
       const method = req.method ?? "GET";
-      if (method !== "GET" && method !== "HEAD") {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const pathname = url.pathname;
+      const mfa = mfaEnabled(auth);
+      const postLogin = mfa && method === "POST" && pathname === "/login";
+      if (method !== "GET" && method !== "HEAD" && !postLogin) {
         send(
           res,
           req,
           405,
           "text/html; charset=utf-8",
-          renderMessagePage("405 Method Not Allowed", "Dashboard hanya mendukung GET dan HEAD."),
-          { allow: "GET, HEAD" },
+          renderMessagePage(
+            "405 Method Not Allowed",
+            mfa ? "Dashboard mendukung GET/HEAD (POST hanya untuk /login)." : "Dashboard hanya mendukung GET dan HEAD.",
+          ),
+          { allow: mfa ? "GET, HEAD, POST" : "GET, HEAD" },
         );
         return;
       }
-      if (auth) {
-        const attempted = parseBasicCredentials(req.headers.authorization);
-        const attemptedUser = (attempted?.username ?? "(none)").toLowerCase();
-        const limiterKey = `${req.socket.remoteAddress ?? "unknown"}|${attemptedUser}`;
-        const nowMs = now().getTime();
-        const state = authFailures.get(limiterKey);
-        if (state && state.lockedUntil > nowMs) {
-          const retryAfter = Math.max(1, Math.ceil((state.lockedUntil - nowMs) / 1000));
-          res.writeHead(429, {
-            ...SECURITY_HEADERS,
-            "retry-after": String(retryAfter),
-            "content-type": "text/html; charset=utf-8",
-          });
-          res.end(
-            method === "HEAD"
-              ? undefined
-              : renderMessagePage(
-                  "429 Too Many Requests",
-                  `Terlalu banyak percobaan login gagal. Coba lagi dalam ${retryAfter} detik.`,
-                ),
-          );
-          return;
-        }
-        if (!authenticateDashboard(req.headers.authorization, auth)) {
-          if (authRateLimit) {
-            let nextState = state;
-            if (!nextState) {
-              nextState = { failures: [], lockedUntil: 0 };
-              authFailures.set(limiterKey, nextState);
-            }
-            nextState.failures = nextState.failures.filter(
-              (timestamp) => timestamp > nowMs - authRateLimit.windowMs,
-            );
-            nextState.failures.push(nowMs);
-            if (nextState.failures.length >= authRateLimit.maxFailures) {
-              nextState.failures = [];
-              nextState.lockedUntil = nowMs + authRateLimit.lockoutMs;
-              const retryAfter = Math.max(1, Math.ceil(authRateLimit.lockoutMs / 1000));
-              res.writeHead(429, {
-                ...SECURITY_HEADERS,
-                "retry-after": String(retryAfter),
-                "content-type": "text/html; charset=utf-8",
-              });
-              res.end(
-                method === "HEAD"
-                  ? undefined
-                  : renderMessagePage(
-                      "429 Too Many Requests",
-                      `Terlalu banyak percobaan login gagal. Coba lagi dalam ${retryAfter} detik.`,
-                    ),
-              );
-              return;
-            }
-          }
-          res.writeHead(401, {
-            ...SECURITY_HEADERS,
-            "www-authenticate": 'Basic realm="Adsterra Dashboard", charset="UTF-8"',
-            "content-type": "text/html; charset=utf-8",
-          });
-          res.end(
-            method === "HEAD"
-              ? undefined
-              : renderMessagePage("401 Unauthorized", "Login diperlukan untuk mengakses dashboard."),
-          );
-          return;
-        }
-        if (state) authFailures.delete(limiterKey);
-      }
 
       const current = now();
-      const url = new URL(req.url ?? "/", "http://localhost");
-      const pathname = url.pathname;
       const range = parseRangeParams(url.searchParams, current);
       const tableQuery = parseTableQuery(url.searchParams);
       const sendHtml = (status: number, html: string): void =>
@@ -438,6 +550,162 @@ export function createDashboardHandler(
         res.writeHead(204, SECURITY_HEADERS);
         res.end();
         return;
+      }
+
+      if (mfa && auth) {
+        const nowMs = current.getTime();
+        if (pathname === "/logout") {
+          sendRedirect(res, "/login", buildClearSessionCookie(req));
+          return;
+        }
+        if (pathname === "/login") {
+          const next = safeNextPath(url.searchParams.get("next"));
+          if (method === "GET" || method === "HEAD") {
+            const cookies = parseCookieHeader(req.headers.cookie);
+            if (verifySessionToken(auth, cookies[SESSION_COOKIE_NAME], nowMs)) {
+              sendRedirect(res, next);
+              return;
+            }
+            sendHtml(200, renderLoginPage({ next, generatedAt: current.toISOString() }));
+            return;
+          }
+          let form: URLSearchParams;
+          try {
+            form = await readFormBody(req);
+          } catch {
+            sendHtml(
+              400,
+              renderLoginPage({
+                error: "Permintaan login tidak valid.",
+                next,
+                generatedAt: current.toISOString(),
+              }),
+            );
+            return;
+          }
+          const username = (form.get("username") ?? "").trim();
+          const password = form.get("password") ?? "";
+          const totp = (form.get("totp") ?? "").trim();
+          const nextForm = safeNextPath(form.get("next") ?? next);
+          const limiterKey = `${req.socket.remoteAddress ?? "unknown"}|${(username || "(none)").toLowerCase()}`;
+          const lockedFor = checkLockout(limiterKey, nowMs);
+          if (lockedFor > 0) {
+            const body = renderLoginPage({
+              error: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${lockedFor} detik.`,
+              username,
+              next: nextForm,
+              generatedAt: current.toISOString(),
+            });
+            res.writeHead(429, {
+              ...SECURITY_HEADERS,
+              "retry-after": String(lockedFor),
+              "content-type": "text/html; charset=utf-8",
+              "content-length": Buffer.byteLength(body),
+            });
+            res.end(body);
+            return;
+          }
+          const user = auth.users.find((entry) => entry.username === username);
+          const passwordOk = user ? safePasswordEqual(user.password, password) : false;
+          const secret = user ? auth.totpSecrets[user.username.toLowerCase()] : undefined;
+          const totpOk = Boolean(passwordOk && secret && verifyTotpCode(secret, totp, nowMs));
+          if (user && passwordOk && totpOk) {
+            authFailures.delete(limiterKey);
+            const { token, maxAgeSeconds } = signSessionToken(auth, user.username, nowMs);
+            sendRedirect(res, nextForm, buildSessionCookie(req, token, maxAgeSeconds));
+            return;
+          }
+          const retryAfter = recordLimiterFailure(limiterKey, nowMs);
+          if (retryAfter > 0) {
+            const body = renderLoginPage({
+              error: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${retryAfter} detik.`,
+              username,
+              next: nextForm,
+              generatedAt: current.toISOString(),
+            });
+            res.writeHead(429, {
+              ...SECURITY_HEADERS,
+              "retry-after": String(retryAfter),
+              "content-type": "text/html; charset=utf-8",
+              "content-length": Buffer.byteLength(body),
+            });
+            res.end(body);
+            return;
+          }
+          sendHtml(
+            401,
+            renderLoginPage({
+              error: "Username, password, atau kode Google Authenticator salah.",
+              username,
+              next: nextForm,
+              generatedAt: current.toISOString(),
+            }),
+          );
+          return;
+        }
+        const cookies = parseCookieHeader(req.headers.cookie);
+        if (!verifySessionToken(auth, cookies[SESSION_COOKIE_NAME], nowMs)) {
+          if (pathname.startsWith("/api/")) {
+            sendJson(401, { error: "Login required" });
+          } else {
+            const target = safeNextPath(`${url.pathname}${url.search}`);
+            sendRedirect(res, `/login?next=${encodeURIComponent(target)}`);
+          }
+          return;
+        }
+      } else if (auth) {
+        const attempted = parseBasicCredentials(req.headers.authorization);
+        const attemptedUser = (attempted?.username ?? "(none)").toLowerCase();
+        const limiterKey = `${req.socket.remoteAddress ?? "unknown"}|${attemptedUser}`;
+        const nowMs = current.getTime();
+        const lockedFor = checkLockout(limiterKey, nowMs);
+        if (lockedFor > 0) {
+          res.writeHead(429, {
+            ...SECURITY_HEADERS,
+            "retry-after": String(lockedFor),
+            "content-type": "text/html; charset=utf-8",
+          });
+          res.end(
+            method === "HEAD"
+              ? undefined
+              : renderMessagePage(
+                  "429 Too Many Requests",
+                  `Terlalu banyak percobaan login gagal. Coba lagi dalam ${lockedFor} detik.`,
+                ),
+          );
+          return;
+        }
+        if (!authenticateDashboard(req.headers.authorization, auth)) {
+          const retryAfter = recordLimiterFailure(limiterKey, nowMs);
+          if (retryAfter > 0) {
+            res.writeHead(429, {
+              ...SECURITY_HEADERS,
+              "retry-after": String(retryAfter),
+              "content-type": "text/html; charset=utf-8",
+            });
+            res.end(
+              method === "HEAD"
+                ? undefined
+                : renderMessagePage(
+                    "429 Too Many Requests",
+                    `Terlalu banyak percobaan login gagal. Coba lagi dalam ${retryAfter} detik.`,
+                  ),
+            );
+            return;
+          }
+          res.writeHead(401, {
+            ...SECURITY_HEADERS,
+            "www-authenticate": 'Basic realm="Adsterra Dashboard", charset="UTF-8"',
+            "content-type": "text/html; charset=utf-8",
+          });
+          res.end(
+            method === "HEAD"
+              ? undefined
+              : renderMessagePage("401 Unauthorized", "Login diperlukan untuk mengakses dashboard."),
+          );
+          return;
+        }
+        authFailures.delete(limiterKey);
       }
       if (pathname === "/api/health") {
         sendJson(200, {
@@ -831,7 +1099,9 @@ export function createDashboardHandler(
     }
   };
 
-  return handle;
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    void handleAsync(req, res);
+  };
 }
 
 /** Starts the read-only dashboard on host:port (default 127.0.0.1, ephemeral if port 0). */
@@ -863,8 +1133,29 @@ export function resolveDashboardAuth(
   username: string | undefined,
   password: string | undefined,
   users?: DashboardUser[],
+  mfa?: {
+    totpSecrets?: Record<string, string>;
+    sessionSecret?: string;
+    sessionTtlMs?: number;
+  },
 ): DashboardAuth | null {
-  if (users && users.length > 0) return { users };
-  if (username && password) return { users: [{ username, password }] };
-  return null;
+  const resolvedUsers =
+    users && users.length > 0
+      ? users
+      : username && password
+        ? [{ username, password }]
+        : [];
+  if (resolvedUsers.length === 0) return null;
+  if (mfa?.totpSecrets && Object.keys(mfa.totpSecrets).length > 0) {
+    if (!mfa.sessionSecret) {
+      throw new Error("DASHBOARD_SESSION_SECRET wajib diisi saat MFA aktif");
+    }
+    return {
+      users: resolvedUsers,
+      totpSecrets: mfa.totpSecrets,
+      sessionSecret: mfa.sessionSecret,
+      ...(mfa.sessionTtlMs !== undefined ? { sessionTtlMs: mfa.sessionTtlMs } : {}),
+    };
+  }
+  return { users: resolvedUsers };
 }
