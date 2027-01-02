@@ -1,78 +1,80 @@
 # AGENTS.md
 
-Repo-specific instructions for future coding sessions. Read this before changing code; detailed design lives in `docs/architecture.md`, `docs/ad-injection.md`, `docs/deploy-vps.md`, `docs/oracle-always-free.md`, and `docs/adsterra-publishers-api.yml`.
+Repo-specific instructions for coding sessions. Read before changing code. Detailed design lives in `docs/architecture.md`, `docs/ad-injection.md`, `docs/implementation-history.md` (dated decisions/backlog), `docs/backup-restore.md`, `docs/deploy-vps.md`, `docs/oracle-always-free.md`, and `docs/adsterra-publishers-api.yml`. README can lag code/workflows; trust code, tests, and workflows when they disagree.
 
-## Project shape
+## Runtime & commands (critical)
 
-- Single-package Node.js + TypeScript ESM (`engines: >=22.12`; CI/runtime uses Node 26), strict TS, built-in `node:sqlite`, no framework.
-- Main entrypoint: `src/cli.ts` (commander). Run from repo root because `fixtures/`, `sites/`, `data/`, and `.env` are relative to CWD.
-- Major areas:
-  - `src/adsterra/` — Publisher API v3 client (Zod schemas), fetch/fixture transports, limiter.
-  - `src/db/`, `src/sync/`, `src/report/`, `src/alerts/`, `src/worker/` — SQLite, sync, reports, alerts, scheduler.
-  - `src/site/` + `sites/` + `ads/registry/adsterra/` — static site factory and ad-slot injection.
-  - `src/analytics/`, `src/dashboard/` — portfolio reports/recommendations and read-only web dashboard.
-  - `scripts/` — demos, dashboard Pages export, Oracle grabbers. `fixtures/` is committed fixture data; `data/` is ignored generated/runtime DB state.
-- README can lag current state (e.g. it still says no live API calls, and its `demo:phase3` DB path is wrong: output is `data/demo-phase3/adsterra.db`). Trust code/workflows when they disagree.
-
-## Commands
-
-```bash
-npm ci
-npm run typecheck                    # tsc -p tsconfig.json --noEmit (includes tests/scripts)
-npm test                             # full vitest suite (~27s; real-Chromium test auto-skips if no browser)
-npx vitest run tests/<name>.test.ts  # focused test
-npm run build                        # tsc -p tsconfig.build.json -> dist/ (src only)
-npx tsx src/cli.ts --help
-```
-
-- `npm run demo`, `demo:phase1`, `demo:phase2`, `demo:phase3` overwrite `data/demo*.db` / `data/demo-phase*/`. `demo:phase3` uses fixed fixture dates 2026-12-20..26 and `DEMO_NOW = 2026-12-27T10:00:00Z`; the Pages workflow depends on those fixed dates.
-- Demo/Pages export path: `data/demo-phase3/adsterra.db`.
+- Single-package Node.js + TypeScript ESM (`engines: >=22.12`), strict TS, built-in `node:sqlite`, no framework. Main entrypoint: `src/cli.ts` (commander). Run from repo root (`fixtures/`, `sites/`, `data/`, `.env` are relative to CWD).
+- **Node version trap on this VPS:** `/usr/bin/node` is Node 20 for existing QILAT/other services. Adsterra requires Node 26 side-by-side at `/home/adsterra/.local/node26/bin/node`; never replace/change system Node or GitHub Actions/unit paths to `/usr/bin/node`. Prefix shell commands:
+  ```bash
+  export PATH=/home/adsterra/.local/node26/bin:$PATH
+  ```
+- Commands:
+  ```bash
+  npm ci
+  npm run typecheck                    # tsc includes tests/scripts
+  npm test                             # full vitest suite (~15-40s; Chromium test auto-skips if absent)
+  npx vitest run tests/<name>.test.ts  # focused test
+  npm run build                        # tsc -p tsconfig.build.json -> dist/ (src only)
+  npx tsx src/cli.ts --help
+  bash -n deploy/*.sh
+  node --check scripts/oracle-grab.mjs
+  ```
+- `npm run demo`, `demo:phase1/2/3` overwrite `data/demo*.db` / `data/demo-phase*/`. `demo:phase3` writes `data/demo-phase3/adsterra.db` with fixed fixture dates 2026-12-20..26 and `DEMO_NOW=2026-12-27T10:00:00Z`; Pages export depends on those fixed dates.
+- Live VPS layout: app `/home/adsterra/projects/adsterra`; Node `/home/adsterra/.local/node26/bin/node`; Playwright browsers `/home/adsterra/.cache/ms-playwright`; backups `/home/adsterra/backups`; live DB `data/adsterra.db`. Repo `deploy/*.service` paths match the installed VPS units. Do not run `deploy/setup-vps.sh` default on the shared Contabo VPS: it runs `apt upgrade` and installs global Node 26 potentially breaking QILAT/other services.
 
 ## Environment, secrets, live API
 
-- Repo is public (`velafood/adsterra`). Never print or commit `.env`, OCI private keys, API tokens, or Telegram tokens. `.env`, `data/`, `dist-sites/`, `node_modules/`, `dist/` are gitignored; credentials belong in local `.env` or GitHub Secrets.
-- Only `src/cli.ts` calls `loadDotEnv()` (`process.loadEnvFile(".env")`); existing process env vars override `.env`, and other scripts/tests do not auto-load `.env`.
-- Local `.env` may be configured `live` with a real Adsterra key. Do not run live sync/worker against the real account unless the task asks for it; use `--fixture` and a temp `--db /tmp/...` for safe local verification. Tests use mocks/fixtures and need no network.
-- Adsterra Publisher API v3 is **GET-only**: read domains/placements/smart-links/stats, nothing else. Adding domains/placements, copying ad snippets, and settings/payout changes are manual Adsterra dashboard actions. Fixture transport ignores date filters and serves fixed dates 2026-12-20..26.
-- Do not add workflows using `pull_request_target` or otherwise expose repository secrets to forks.
+- Repo is public (`velafood/adsterra`). Never print/commit `.env`, `.env.save` (root-owned untracked backup), API/Telegram/Cloudflare/OCI secrets, or credentials. `.env`, `data/`, `dist-sites/`, `node_modules/`, `dist/` are gitignored.
+- Only `src/cli.ts` loads `.env` (`process.loadEnvFile`); tests/scripts/export do not auto-load it. Existing env vars override `.env`. Systemd units load `.env` via `EnvironmentFile`.
+- Adsterra Publisher API v3 is **GET-only**: domains/placements/smart-links/stats. Adding domains/placements, copying real snippets, settings/payout are manual Adsterra dashboard actions. Fixture transport ignores date filters and serves 2026-12-20..26.
+- Local/VPS `.env` is configured live with a real Adsterra key; live DB is real data, not demo. Do **not** run live sync/worker against the real account unless the task asks; for checks use `--db /tmp/...` or read-only queries, and never overwrite `data/adsterra.db`. Tests use mocks/fixtures and need no network.
+- Do not add workflows using `pull_request_target` or expose secrets to forks.
 
-## Site factory and ad contract
+## Workflows & deploy
 
-- Site config: `sites/<domain>/site.config.json`; articles: `sites/<domain>/content/posts/*.md` (top-level only, required frontmatter `title`, `description`, `date: YYYY-MM-DD`; optional `tags`, `draft`); about page: `sites/<domain>/content/about.md`.
+- `.github/workflows/ci.yml`: push/PR -> `npm ci`, typecheck, test, build, `bash -n deploy/*.sh`. Keep it green.
+- `.github/workflows/deploy-dashboard-pages.yml`: path-triggered on dashboard/analytics/export/scripts/fixtures changes and daily 23:00 UTC; publishes **static fixture/demo snapshot** to GitHub Pages (`https://velafood.github.io/adsterra/`). Never put live revenue there. Concurrency group cancels older runs; scheduled/push races are expected.
+- `.github/workflows/deploy-sites.yml`: **manual `workflow_dispatch` only** (push trigger disabled 2026-01-02: Cloudflare token lacks Pages:Edit; sites in repo are demo). Do not restore push trigger without a valid `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` and real production sites. It validates/builds then deploys all `dist-sites/*/` via `wrangler@4`.
+- `.github/workflows/oracle-grab.yml`: triggered every 5 min by cron-job.org `workflow_dispatch`; schedule `17 */6 * * *` is only fallback. Keep `scripts/oracle-grab.mjs` (direct OCI REST RSA signing, 1 attempt/run, rotate candidates, stop on 429) and manual `scripts/oracle-grab.sh` (`--no-retry`, short timeouts) aligned with `tests/oracle-grab-mjs.test.ts` and `tests/oracle-grab.test.ts`.
+- Dashboard live runs on VPS `adsterra-dashboard.service` (`127.0.0.1:8787`); internal access is Tailscale Serve port **8446** (`https://ruang-vps.tail3da299.ts.net:8446/`) + node sharing/ACL; do not open publicly or run `tailscale serve reset` (other service ports exist). After dashboard code changes, restart `adsterra-dashboard.service` and check `127.0.0.1:8787/api/health` (Basic Auth). Worker is `adsterra-worker.service`.
+- Backup timers installed: `adsterra-backup-verify.timer` (weekly non-destructive verify) and `adsterra-backup-offsite.timer` (daily R2 upload; SKIPs safely until `rclone` + `R2_*` env are configured).
+
+## Dashboard
+
+- Read-only GET/HEAD, server-rendered HTML/CSS/SVG, **no client JS** (strict CSP). `src/dashboard/server.ts` + `render.ts` + `ops.ts`; repository queries in `src/db/repository.ts`; analytics in `src/analytics/`.
+- Basic Auth: `DASHBOARD_USERS="user1:pass1,user2:pass2"` (comma/newline separated, password may contain `:`) overrides legacy `DASHBOARD_USER`/`DASHBOARD_PASSWORD`. `timingSafeEqual`; failed auth rate limit is per attempted username + client address (HTTP 429 + `Retry-After`). `--no-auth` disables auth only deliberately.
+- Key routes: `/`, `/sites`, `/sites/<domain>`, `/placements/<id>`, `/readiness`, `/deployments`, `/alerts`, `/changes`, `/api-log`, `/status`; JSON `/api/health`, `/api/status`, `/api/portfolio` (`domain=`, `placement=`), `/api/alerts`, `/api/changes`, `/api/api-log`; CSV `/export.csv` (`dataset=`, `domain=`, `placement=`).
+- Query UX: date range form + `?days=`/`?start=&end=`; table `?sort=revenue|impressions|cpm|ctr&dir=asc|desc&traffic=all|has|none`; optional `?refresh=15..3600` (meta refresh, off by default).
+- LIVE/DEMO clarity: topbar badge `LIVE` or `DEMO/FIXTURE` from runtime transport; fixture mode shows warning banner. Site configs with `demo: true` (`sites/example-*`) are hidden from live `/sites` and `/readiness` and shown with `DEMO` badge in fixture/static Pages. Don't mix demo rows into live account views.
+- Zero-traffic placements are still listed (from DB `placements` table) with badge + age from `first_seen`; `/sites` and site detail show placement coverage (`X/Y traffic`). `/placements/<id>` works even with no stats. Analytics `buildPortfolioReport` itself stays stats-based; dashboard server merges account placements for display only.
+- `/status` includes health checks (job error, sync stale, token expiry, API 401/403/errors, no domains, backup local/verify/offsite, low disk <10% or <5 GB), runtime non-secret config (transport, API key configured boolean, Telegram, quiet hours, concurrency, USD_IDR rate), worker jobs/locks, API summary/log, backup sidecars (`last-backup.json`, `last-verify.json`, `last-offsite.json` in `/home/adsterra/backups`), disk usage, target + month-end run-rate projection. `USD_IDR_RATE` is display-only.
+- If dashboard routes/links/controls change, update `scripts/export-dashboard-pages.ts` (link rewrite + strip server-only forms/csv/table controls) and `tests/dashboard-export.test.ts`; test static export to a temp directory. Keep live revenue behind VPS auth, not public GitHub Pages.
+
+## Backup & restore
+
+- `deploy/backup-db.sh` (installed as `/usr/local/bin/adsterra-backup-db`): cron 03:30 UTC, `sqlite3 .backup` + gzip, local retention 14 days, writes `last-backup.json`.
+- `deploy/verify-backup.sh`: non-destructive (gzip test, temp extract, `PRAGMA integrity_check`, table counts), writes `last-verify.json`, Telegram alert on failure when env configured. Never overwrite live DB for a test.
+- `deploy/backup-offsite.sh`: uploads latest backup to Cloudflare R2 via `rclone` using `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` (+ optional `R2_PREFIX`, `R2_KEEP_DAYS`), writes `last-offsite.json`; prints `SKIP`/exit 0 if R2 env absent. Until `rclone` + `R2_*` are configured, `/status` health warning `backup_offsite_missing` is expected. Runbook/checklist: `docs/backup-restore.md`.
+
+## Site factory & ad contract
+
+- Site config `sites/<domain>/site.config.json`; articles `content/posts/*.md` (required frontmatter `title`, `description`, `date: YYYY-MM-DD`; optional `tags`, `draft`); optional `content/about.md` and `content/privacy.md` (both require `title`, `description`).
 - Allowed slots: `header-banner`, `in-article`, `sidebar`, `popunder`, `social-bar`.
-- Guardrails (see `docs/ad-injection.md`):
-  - Agents may create/edit site configs as `pending_approval` and write content, but must not author/edit `ads/registry/adsterra/*.html`, set a site `active`, fill `domainId`/`placementId`, or register sites in Adsterra. Those require human dashboard steps and real `<script>` snippets from Adsterra.
-  - Current `ads/registry/` snippets and `sites/example-*` are fixtures/demo, not production.
-  - `active` requires `adsterra.domainId`, a `placementId` + valid registry snippet per enabled slot, and at least one non-draft article. `pending_approval`/`paused` render zero ad code.
-- Run `site validate` before `site build`; build outputs `dist-sites/<domain>/` including `manifest.json`. Use `site verify --local` (needs Chromium) or `site verify --site <domain>` (requires `deployUrl`).
-- Chromium is not downloaded by `playwright-core`: lookup is `PLAYWRIGHT_CHROMIUM_EXECUTABLE` → `~/.cache/ms-playwright/chromium-*` → system paths. If absent, browser verification fails/skips by design.
-- `.github/workflows/deploy-sites.yml` runs validate → build → deploys **all** `dist-sites/*/` to Cloudflare Pages via `wrangler@4`, project name = domain with `.` → `-`. It does not run live browser verification. Cloudflare Pages Free limits: 100 projects/account, 100 custom domains/project.
+- Guardrails: agents may create/edit configs as `pending_approval` (`demo: false`) and write content, but must **not** edit `ads/registry/adsterra/*.html`, set `active`, fill `domainId`/`placementId`, or register sites in Adsterra. Those need human dashboard steps and real `<script>` snippets. Current registry snippets are still fixtures.
+- `active` requires `adsterra.domainId`, `placementId` + valid registry snippet per enabled slot, and >=1 non-draft article. `pending_approval`/`paused` render zero ad code. Run `site validate` before `site build`; outputs `dist-sites/<domain>/` incl `manifest.json` (read by `/readiness`), `feed.xml` (Atom), `sitemap.xml`, `robots.txt`. Article pages have OG/Twitter meta + JSON-LD Article; privacy builds `/privacy/`.
+- `npx tsx src/cli.ts site new <domain> [--title/--description/--category/--language]` scaffolds pending config + draft starter article only (no snippets/IDs/activation).
+- Chromium lookup: `PLAYWRIGHT_CHROMIUM_EXECUTABLE` -> `~/.cache/ms-playwright/chromium-*` -> system paths. `site verify --local` needs Chromium; remote/site verify needs `deployUrl`.
 
-## Dashboard (local/VPS vs GitHub Pages)
+## Database & worker
 
-- Interactive dashboard (`npx tsx src/cli.ts dashboard`) is read-only (GET/HEAD), default `127.0.0.1:8787`; Basic Auth activates only when both `DASHBOARD_USER` and `DASHBOARD_PASSWORD` are set.
-- GitHub Pages (`https://velafood.github.io/adsterra/`) is a **static fixture/demo snapshot**, not live data. `.github/workflows/deploy-dashboard-pages.yml` runs `demo:phase3`, then `scripts/export-dashboard-pages.ts --db data/demo-phase3/adsterra.db --base-path /<repo> --now 2026-12-27T10:00:00.000Z`.
-- If dashboard routes/links change, update `scripts/export-dashboard-pages.ts` and `tests/dashboard-export.test.ts`; verify with `npm test` and a local export to a temp directory. Keep live revenue dashboard behind VPS + Basic Auth, not public Pages.
-
-## Database and worker
-
-- `src/db/database.ts` creates the schema with `CREATE TABLE IF NOT EXISTS`; there is no migration framework. Adding/changing columns requires explicit migration handling for existing DB files. File DBs use WAL.
-- Canonical stats grain: `stats_daily(date, placement_id, country, sub_id)`; canonical totals use `sub_id = ''`, SmartLink sub-id rows use `country = '' AND sub_id != ''`.
-- Worker uses persisted `job_runs` + `job_locks` (lease/catch-up/retry); alert quiet hours default 22:00–07:00 WIB, `warning`/`info` deferred, `critical` immediate. See README/docs for job schedule.
-
-## Oracle Always Free grabber
-
-- `node scripts/oracle-grab.mjs` runs on GitHub Actions, triggered **every 5 minutes by cron-job.org** via `workflow_dispatch` (GitHub's `schedule` event is heavily throttled on public repos since Aug 2026). The workflow's own `schedule` is only a low-frequency fallback (`17 */6 * * *`); do not restore `*/5` there or it can double-trigger when GitHub scheduling recovers. The script calls OCI REST directly with RSA-SHA256 signing from Node (no OCI CLI/Python), defaults to **1 launch attempt/run**, rotates candidates via run number, and stops immediately on HTTP 429. Do not replace it with OCI CLI in the workflow: CLI retries `Out of host capacity` for ~100s/call and blows the job timeout.
-- `scripts/oracle-grab.sh` is the manual Cloud Shell/OCI-CLI version and must keep `--no-retry` + short timeouts.
-- Keep both implementations aligned with `tests/oracle-grab-mjs.test.ts` and `tests/oracle-grab.test.ts`. Quick checks:
-  ```bash
-  node --check scripts/oracle-grab.mjs
-  bash -n scripts/oracle-grab.sh
-  npx vitest run tests/oracle-grab-mjs.test.ts tests/oracle-grab.test.ts
-  ```
+- `src/db/database.ts` uses `CREATE TABLE IF NOT EXISTS`; no migration framework. Adding/changing columns requires explicit migration handling for existing DB files (live DB exists). File DBs use WAL.
+- `stats_daily(date, placement_id, country, sub_id)` grain: canonical totals `WHERE sub_id = ''`; SmartLink sub-id rows `WHERE country = '' AND sub_id != ''`. Do not mix both grains in totals.
+- Worker schedules use persisted `job_runs`/`job_locks` (lease/catch-up/retry); quiet hours default 22:00–07:00 WIB (`warning`/`info` deferred, `critical` immediate). Health stale threshold for `sync-stats`: max(90 min, 3× interval).
 
 ## Verification checklist
 
-- Code changes: `npm run typecheck && npm test`; run `npm run build` if touching build/imports.
-- Site/content changes: `npx tsx src/cli.ts site validate` then `npx tsx src/cli.ts site build --site <domain>` (or `site build`); never commit `dist-sites/`.
-- Keep secrets out of logs/tests; don't commit generated `data/`, `.env`, or temp dashboards.
+- Code changes: `npm run typecheck && npm test`; run `npm run build` if build/imports touched; run `bash -n deploy/*.sh` for deploy scripts; CI mirrors typecheck/test/build/shell-check.
+- Dashboard/export changes: focused dashboard tests + local export to temp dir; never commit `data/`, `dist-sites/`, temp dashboards.
+- Site/content changes: `site validate` then `site build` (or `--site <domain>`); never commit generated output.
+- Live VPS changes: do not disturb QILAT/nginx/Docker/PM2/Postgres/other Tailscale Serve ports; keep `.env` mode 600 `adsterra:adsterra`; verify systemd units use `/home/adsterra/.local/node26/bin/node`; restart only relevant Adsterra service; keep secrets out of logs/tests.
