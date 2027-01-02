@@ -141,3 +141,20 @@ Catatan kronologis perubahan besar agar konteks dan keputusan mudah dilacak. Det
 - `.github/workflows/deploy-sites.yml` diubah: trigger `push` dihapus, tersisa **`workflow_dispatch` manual**. Auto-deploy push dihentikan sampai `CLOUDFLARE_API_TOKEN` memiliki izin Cloudflare Pages:Edit dan ada situs produksi nyata.
 - CI (`ci.yml`), dashboard Pages (`deploy-dashboard-pages.yml`), dan Oracle grabber tetap berjalan normal.
 - Dokumentasi diselaraskan: `README.md`, `docs/architecture.md`, `docs/ad-injection.md`, `docs/deploy-vps.md`, `docs/handoff-dashboard-adsterra.md`, `docs/implementation-history.md`.
+
+## 2027-01-02 — #3 Site factory & publishing lanjutan
+
+- **Feed Atom** `feed.xml` untuk artikel non-draft (title/subtitle/link/self/id/updated + entry published/updated/summary), link `rel="alternate" type="application/atom+xml"` di `<head>` semua halaman, dan link `Feed` di footer.
+- **SEO/social metadata**: semua halaman memuat canonical, `og:title`, `og:description`, `og:type`, `og:url`, `og:site_name`, `og:locale`, `twitter:card`, `twitter:title`, `twitter:description`. Halaman artikel menambah `og:type=article`, `article:published_time`, `article:tag`, dan JSON-LD `Article` (aman dari `</script>` breaking via escape `<`, `>`, `&`).
+- **Halaman privacy opsional**: `content/privacy.md` (frontmatter `title`, `description`) → `/privacy/`, masuk nav, sitemap, dan manifest; divalidasi sama seperti `about.md` (error konten masuk `loadContent`).
+- **Status build di `/readiness`**: dashboard membaca `dist-sites/<domain>/manifest.json` dan menampilkan check `Build terakhir` (belum ada manifest / manifest tidak valid / waktu build · jumlah halaman · status situs). Server dashboard menerima `siteDistDir` dari CLI/export.
+- **CLI `site new <domain>`**: scaffold `sites/<domain>/site.config.json` (`pending_approval`, `demo: false`, `domainId: null`, `placementId: null`) + `content/posts/artikel-perdana.md` draft; opsi `--title/--description/--category/--language`; menolak domain tidak valid/folder sudah ada; tidak menyentuh registry/ad snippet atau aktivasi.
+- Test ditambahkan/diperbarui untuk `privacy` di `loadContent`, feed/meta/JSON-LD/privacy di builder, `scaffoldSite`, dan status build di readiness dashboard.
+- Dokumentasi diperbarui: `README.md`, `docs/ad-injection.md`, `docs/architecture.md`, `docs/implementation-history.md`.
+
+### Backlog terkini
+1. [x] **Site factory & publishing lanjutan** — selesai (feed, metadata, JSON-LD, privacy, build status readiness, `site new`).
+2. [ ] **Backup offsite R2** — kode/timer siap; aktif setelah `rclone` dipasang dan `R2_*` diisi di `.env`.
+3. [ ] **Per-user auth lanjutan** — multi-user Basic Auth sudah selesai; session/audit/Supabase Auth opsional bila nanti dibutuhkan.
+4. [ ] **Skala besar (tunda)** — Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
+- Verifikasi: `npm run typecheck`, **232 test**, `npm run build`, `bash -n deploy/*.sh`, CI workflow.

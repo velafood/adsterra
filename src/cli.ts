@@ -45,6 +45,7 @@ import {
   deactivateSite,
   errorsOf,
   loadAllSites,
+  scaffoldSite,
   validateAllSites,
   warningsOf,
 } from "./site/config.js";
@@ -839,6 +840,40 @@ async function main(): Promise<void> {
 
   addCommonOptions(
     site
+      .command("new")
+      .description(
+        "scaffold a new pending_approval site (config + draft starter article); no snippets/activation",
+      )
+      .argument("<domain>", "site domain, e.g. newsite.com")
+      .option("--title <title>", "site title (default: domain)")
+      .option("--description <text>", "site description")
+      .option("--category <category>", "site category (default: General)")
+      .option("--language <code>", "site language (default: id)"),
+  ).action(async (domain: string, local: OptionValues & CommonOptions) => {
+    const common = resolveCommon(program, local);
+    const config = buildConfig(common);
+    const result = scaffoldSite({
+      sitesDir: config.sitesDir,
+      domain,
+      ...(typeof local.title === "string" ? { title: local.title } : {}),
+      ...(typeof local.description === "string" ? { description: local.description } : {}),
+      ...(typeof local.category === "string" ? { category: local.category } : {}),
+      ...(typeof local.language === "string" ? { language: local.language } : {}),
+    });
+    if (common.json) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      console.log(`✅ Scaffold situs ${result.domain} dibuat (pending_approval, tanpa iklan).`);
+      console.log(`   Config : ${result.configPath}`);
+      console.log(`   Artikel: ${result.articlePath}`);
+      console.log(
+        "   Langkah berikutnya: tulis konten, ubah draft setelah siap, jalankan `site validate`, lalu ikuti langkah manusia Adsterra sebelum `site activate`.",
+      );
+    }
+  });
+
+  addCommonOptions(
+    site
       .command("build")
       .description("validate selected sites and build static HTML + injected ads into SITE_DIST_DIR")
       .option("--site <domain>", "build only one site (domain or folder name)"),
@@ -1221,6 +1256,7 @@ async function main(): Promise<void> {
         registryDir: config.adsRegistryDir,
         auth,
         runtime: runtimeInfoFromConfig(config),
+        siteDistDir: config.siteDistDir,
         backupDir: existsSync(backupDir) ? backupDir : null,
       });
     } catch (err) {

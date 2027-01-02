@@ -19,6 +19,7 @@ sites/
     site.config.json
     content/
       about.md                      # opsional
+      privacy.md                    # opsional -> halaman /privacy/
       posts/
         otomasi-publisher-dengan-ai-agent.md
         ...
@@ -40,7 +41,9 @@ dist-sites/                         # output build (gitignored)
     styles.css
     robots.txt
     sitemap.xml
+    feed.xml                        # Atom feed artikel non-draft
     manifest.json                   # halaman + expected placements (untuk verifikasi)
+    privacy/index.html              # opsional bila content/privacy.md ada
 ```
 
 ## `site.config.json` — kontrak untuk AI agent
@@ -111,7 +114,8 @@ Warning (tidak menggagalkan):
 ## Konten Markdown (`content/`)
 
 - Artikel: `content/posts/<slug>.md`; slug = nama file. Draft (`draft: true`) tidak di-build.
-- Halaman tentang (opsional): `content/about.md`.
+- Halaman tentang (opsional): `content/about.md` → `/about/`.
+- Halaman kebijakan privasi (opsional): `content/privacy.md` → `/privacy/` (frontmatter wajib `title`, `description`).
 - Frontmatter didukung: string berkutip, array `[a, b]`, boolean, komentar `#`.
 - Markdown yang didukung: heading `#..######`, paragraf, **tebal**, *miring*, `inline code`, link (`http(s)`, `mailto`, `/`, `#`; `javascript:` ditolak), unordered/ordered list, blockquote, fenced code block, horizontal rule. HTML mentah di-escape.
 
@@ -119,7 +123,8 @@ Warning (tidak menggagalkan):
 
 `site build` (atau fungsi `buildAllSites`) melakukan:
 1. Validasi semua situs terpilih; error dikumpulkan dan build dibatalkan **sebelum** menulis output.
-2. Generate HTML statis: `/` (daftar artikel), `/posts/<slug>/` (artikel; marker `in-article` disisipkan setelah paragraf pertama), `/about/` (jika ada), `styles.css`, `robots.txt`, `sitemap.xml`, `manifest.json`.
+2. Generate HTML statis: `/` (daftar artikel), `/posts/<slug>/` (artikel; marker `in-article` disisipkan setelah paragraf pertama), `/about/` (jika ada), `/privacy/` (jika `content/privacy.md` ada), `styles.css`, `robots.txt`, `sitemap.xml`, `feed.xml` (Atom), `manifest.json`.
+   - Setiap halaman memuat canonical, OpenGraph/Twitter Card, dan link alternate Atom feed; halaman artikel memuat `og:type=article`, `article:published_time`, `article:tag`, dan JSON-LD `Article` (di-escape aman untuk `<script>`).
 3. Layout menaruh marker untuk slot enabled: `header-banner` setelah header, `sidebar` di aside, `popunder` & `social-bar` sebelum `</body>`.
 4. `injectAds()` mengganti tiap marker:
    - Jika `status === "active"` && placement valid && snippet registry ada:
@@ -132,7 +137,15 @@ Warning (tidak menggagalkan):
 5. Build bersifat idempotent & membersihkan output lama; untuk situs `active` build gagal bila ada slot enabled yang tidak berhasil di-inject (`slot_not_injected`).
 6. CLI `site build` juga me-refresh mirror registry ke tabel `ad_code_registry` (placement_id, path, sha256, ukuran, waktu sync).
 
-`manifest.json` berisi `{ domain, status, builtAt, pages: [{ path, title, expectedPlacements: [{slot, placementId}] }], placements: [...] }` — dipakai oleh verifikasi.
+`manifest.json` berisi `{ domain, status, builtAt, pages: [{ path, title, expectedPlacements: [{slot, placementId}] }], placements: [...] }` — dipakai oleh verifikasi dan dibaca dashboard `/readiness` sebagai status build (ada/belum, waktu build, jumlah halaman, status situs).
+
+### Scaffold situs baru
+
+```bash
+npx tsx src/cli.ts site new contoh-situs.com --title "Contoh Situs" --category Lifestyle
+```
+
+Membuat `sites/contoh-situs.com/site.config.json` berstatus `pending_approval` (`demo: false`, `domainId: null`, `placementId: null`) dan `content/posts/artikel-perdana.md` berstatus draft. Perintah ini tidak menulis snippet, tidak mengisi ID Adsterra, dan tidak mengaktifkan situs.
 
 ## Verifikasi deploy
 

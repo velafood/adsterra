@@ -76,6 +76,7 @@ describe("buildAllSites — bundled sample sites", () => {
       "styles.css",
       "robots.txt",
       "sitemap.xml",
+      "feed.xml",
       "manifest.json",
     ]) {
       expect(existsSync(path.join(out, rel))).toBe(true);
@@ -95,6 +96,15 @@ describe("buildAllSites — bundled sample sites", () => {
     expect(home).not.toContain("<!-- ad-slot:");
     expect(home).toContain('href="/posts/otomasi-publisher-dengan-ai-agent/"');
     expect(home).toContain("Otomasi Publisher dengan AI Agent");
+    expect(home).toContain('<meta property="og:type" content="website">');
+    expect(home).toContain('<meta property="og:url" content="https://example-tech.com/">');
+    expect(home).toContain('<meta property="og:site_name" content="Example Tech">');
+    expect(home).toContain('<meta property="og:locale" content="id_ID">');
+    expect(home).toContain(
+      '<link rel="alternate" type="application/atom+xml" title="Example Tech Atom Feed" href="https://example-tech.com/feed.xml">',
+    );
+    expect(home).toContain('<meta name="twitter:card" content="summary">');
+    expect(home).not.toContain("application/ld+json");
 
     const article = read(path.join(out, "posts/otomasi-publisher-dengan-ai-agent/index.html"));
     expect(article).toContain(
@@ -110,6 +120,38 @@ describe("buildAllSites — bundled sample sites", () => {
     expect(firstParagraphEnd).toBeGreaterThan(-1);
     expect(inArticlePos).toBeGreaterThan(firstParagraphEnd);
     expect(inArticlePos).toBeLessThan(nextHeading);
+    expect(article).toContain('<meta property="og:type" content="article">');
+    expect(article).toContain(
+      '<meta property="og:url" content="https://example-tech.com/posts/otomasi-publisher-dengan-ai-agent/">',
+    );
+    expect(article).toContain(
+      '<meta property="article:published_time" content="2026-12-22T00:00:00.000Z">',
+    );
+    expect(article).toContain('<meta property="article:tag" content="otomasi">');
+    expect(article).toContain('<meta property="article:tag" content="ai-agent">');
+    const jsonLdMatch = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(article);
+    expect(jsonLdMatch).not.toBeNull();
+    const jsonLd = JSON.parse(jsonLdMatch![1]!) as Record<string, unknown>;
+    expect(jsonLd).toMatchObject({
+      "@context": "https://schema.org",
+      "@type": "Article",
+      headline: "Otomasi Publisher dengan AI Agent: Mulai dari Mana?",
+      datePublished: "2026-12-22",
+      mainEntityOfPage: {
+        "@type": "WebPage",
+        "@id": "https://example-tech.com/posts/otomasi-publisher-dengan-ai-agent/",
+      },
+      keywords: "otomasi, ai-agent, publisher",
+    });
+
+    const feed = read(path.join(out, "feed.xml"));
+    expect(feed).toContain('<feed xmlns="http://www.w3.org/2005/Atom">');
+    expect(feed).toContain("<title>Example Tech</title>");
+    expect(feed).toContain("<link href=\"https://example-tech.com/\" rel=\"alternate\"/>");
+    expect(feed).toContain("<link href=\"https://example-tech.com/feed.xml\" rel=\"self\"/>");
+    expect(feed).toContain("<id>https://example-tech.com/posts/otomasi-publisher-dengan-ai-agent/</id>");
+    expect(feed).toContain("<summary>Panduan praktis menyusun alur kerja publisher");
+    expect(feed).not.toContain("<!-- ad-slot:");
 
     const about = read(path.join(out, "about/index.html"));
     expect(about).toContain('data-ad-slot="header-banner"');
@@ -188,6 +230,52 @@ describe("buildAllSites — bundled sample sites", () => {
       distDir,
     });
     expect(existsSync(path.join(out, "stale.html"))).toBe(false);
+  });
+
+  it("builds an optional privacy page, nav link, sitemap entry, and manifest page", () => {
+    const sitesRoot = path.join(root, "sites");
+    const registryDir = makeRegistry(root, [111]);
+    const siteDir = writeTempSite(sitesRoot, {
+      domain: "privacy.test",
+      status: "pending_approval",
+      posts: [
+        {
+          slug: "artikel",
+          markdown: postMarkdown({
+            title: "Artikel & <Uji>",
+            description: "Deskripsi dengan & dan <tag>.",
+            date: "2027-01-02",
+          }),
+        },
+      ],
+    });
+    writeText(
+      siteDir,
+      "content/privacy.md",
+      "---\ntitle: Kebijakan Privasi\ndescription: Cara kami menangani data\n---\n\nIsi kebijakan privasi.",
+    );
+    const built = buildSite(siteDir, {
+      registryDir,
+      distDir,
+      now: new Date("2027-01-02T03:00:00.000Z"),
+    });
+    expect(built.pages).toEqual(["/", "/posts/artikel/", "/privacy/"]);
+    const out = path.join(distDir, "privacy.test");
+    const privacy = read(path.join(out, "privacy", "index.html"));
+    expect(privacy).toContain("<h1>Kebijakan Privasi</h1>");
+    expect(privacy).toContain("Isi kebijakan privasi.");
+    expect(privacy).toContain('<a href="/privacy/">Privacy</a>');
+    expect(privacy).toContain('<a href="/feed.xml">Feed</a>');
+    expect(read(path.join(out, "sitemap.xml"))).toContain(
+      "<loc>https://privacy.test/privacy/</loc>",
+    );
+    const manifest = readManifest("privacy.test");
+    expect(manifest.pages.map((page) => page.path)).toEqual(["/", "/posts/artikel/", "/privacy/"]);
+    const feed = read(path.join(out, "feed.xml"));
+    expect(feed).toContain("<title>Artikel &amp; &lt;Uji&gt;</title>");
+    expect(feed).toContain("<summary>Deskripsi dengan &amp; dan &lt;tag&gt;.</summary>");
+    const article = read(path.join(out, "posts", "artikel", "index.html"));
+    expect(article).toContain("\\u003cUji\\u003e");
   });
 
   it("rejects unknown sites and empty sites directories", () => {

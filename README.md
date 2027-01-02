@@ -42,6 +42,7 @@ Agent AI / manusia                         Manusia (dashboard Adsterra)         
 ### Perintah CLI site
 
 ```bash
+npx tsx src/cli.ts site new <domain> [--title ...] # scaffold situs baru (pending_approval) + artikel draft, tanpa iklan
 npx tsx src/cli.ts site validate [--json]          # validasi config, slot, snippet registry, konten
 npx tsx src/cli.ts site list [--json]              # daftar situs, status, mapping slot
 npx tsx src/cli.ts site build [--site <domain>]    # build ke dist-sites/, inject ads, mirror registry ke DB
@@ -60,7 +61,8 @@ Aturan kontrak iklan:
 - `status: active` wajib punya `adsterra.domainId`, `placementId` untuk setiap slot yang di-enable, snippet valid (mengandung `<script>`), dan minimal 1 artikel non-draft; validator menolak build bila tidak terpenuhi.
 - `pending_approval` / `paused` → semua marker slot dihapus, **nol kode iklan** di HTML.
 - Slot yang diizinkan: `header-banner`, `in-article`, `sidebar`, `popunder`, `social-bar`.
-- Build menulis wrapper `<div class="ad-slot" data-ad-slot="..." data-placement-id="...">` sehingga verifikasi deterministik; manifest build (`dist-sites/<domain>/manifest.json`) mendaftar halaman & placement yang diharapkan.
+- Build menulis wrapper `<div class="ad-slot" data-ad-slot="..." data-placement-id="...">` sehingga verifikasi deterministik; manifest build (`dist-sites/<domain>/manifest.json`) mendaftar halaman & placement yang diharapkan dan statusnya tampil di `/readiness`.
+- Output publikasi: `feed.xml` (Atom), meta OpenGraph/Twitter Card, JSON-LD Article di halaman artikel, serta halaman `/privacy/` opsional dari `content/privacy.md`.
 
 Detail lengkap: [`docs/ad-injection.md`](docs/ad-injection.md).
 

@@ -8,6 +8,7 @@ import {
   isEntryOk,
   loadSite,
   normalizeSiteConfig,
+  scaffoldSite,
   validateAllSites,
   validateSiteConfig,
   warningsOf,
@@ -280,6 +281,50 @@ describe("loadSite / validateAllSites", () => {
     expect(summary.duplicateDomains).toEqual(["same.test"]);
     expect(summary.sites.every((s) => codes(s.issues, "error").includes("duplicate_domain"))).toBe(
       true,
+    );
+  });
+});
+
+describe("scaffoldSite", () => {
+  it("scaffolds a pending_approval site with a draft article and no ad IDs/snippets", () => {
+    const sitesRoot = path.join(root, "sites");
+    const result = scaffoldSite({
+      sitesDir: sitesRoot,
+      domain: "NewSite.Example",
+      title: "New Site",
+      description: "Deskripsi situs baru",
+      category: "Lifestyle",
+      now: new Date("2027-01-02T03:00:00.000Z"),
+    });
+    expect(result.domain).toBe("newsite.example");
+    expect(existsSync(result.configPath)).toBe(true);
+    expect(existsSync(result.articlePath)).toBe(true);
+    const raw = JSON.parse(readFileSync(result.configPath, "utf8")) as SiteConfig;
+    expect(raw).toMatchObject({
+      domain: "newsite.example",
+      demo: false,
+      status: "pending_approval",
+      title: "New Site",
+      description: "Deskripsi situs baru",
+      category: "Lifestyle",
+      adsterra: {
+        domainId: null,
+        placements: { "in-article": { placementId: null, format: "native-banner" } },
+      },
+      slots: { "in-article": { enabled: true } },
+    });
+    const article = readFileSync(result.articlePath, "utf8");
+    expect(article).toContain("date: 2027-01-02");
+    expect(article).toContain("draft: true");
+    const entry = loadSite(result.dir, { registryDir, checkContent: true });
+    expect(errorsOf(entry)).toEqual([]);
+    expect(warningsOf(entry).map((issue) => issue.code)).toContain("no_content_pending");
+
+    expect(() => scaffoldSite({ sitesDir: sitesRoot, domain: "newsite.example" })).toThrow(
+      SiteConfigError,
+    );
+    expect(() => scaffoldSite({ sitesDir: sitesRoot, domain: "bukan domain" })).toThrow(
+      SiteConfigError,
     );
   });
 });

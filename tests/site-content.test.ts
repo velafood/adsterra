@@ -95,7 +95,7 @@ describe("parsePostSource", () => {
 });
 
 describe("loadContent", () => {
-  it("loads posts sorted by date desc, keeps drafts, and loads about.md", () => {
+  it("loads posts sorted by date desc, keeps drafts, and loads about.md + privacy.md", () => {
     const site = `${root}/site`;
     writeText(site, "content/posts/lama.md", postMarkdown({ title: "Lama", date: "2026-12-01" }));
     writeText(site, "content/posts/baru.md", postMarkdown({ title: "Baru", date: "2026-12-25" }));
@@ -104,6 +104,11 @@ describe("loadContent", () => {
       site,
       "content/about.md",
       "---\ntitle: Tentang\ndescription: Profil singkat\n---\n\nIsi tentang.",
+    );
+    writeText(
+      site,
+      "content/privacy.md",
+      "---\ntitle: Kebijakan Privasi\ndescription: Cara kami menangani data\n---\n\nIsi privasi.",
     );
 
     const content = loadContent(site);
@@ -114,20 +119,31 @@ describe("loadContent", () => {
       frontmatter: { title: "Tentang", description: "Profil singkat" },
     });
     expect(content.about!.body).toContain("Isi tentang.");
+    expect(content.privacy).toMatchObject({
+      frontmatter: { title: "Kebijakan Privasi", description: "Cara kami menangani data" },
+    });
+    expect(content.privacy!.body).toContain("Isi privasi.");
   });
 
-  it("collects errors for invalid post and about files", () => {
+  it("collects errors for invalid post, about, and privacy files", () => {
     const site = `${root}/site`;
     writeText(site, "content/posts/rusak.md", "---\ntitle: X\n---\n\nIsi");
     writeText(site, "content/about.md", "---\ntitle: Tanpa deskripsi\n---\n\nIsi");
+    writeText(site, "content/privacy.md", "---\ndescription: Tanpa judul\n---\n\nIsi");
     const content = loadContent(site);
     expect(content.posts).toEqual([]);
     expect(content.about).toBeNull();
-    expect(content.errors.length).toBeGreaterThanOrEqual(2);
+    expect(content.privacy).toBeNull();
+    expect(content.errors.length).toBeGreaterThanOrEqual(3);
   });
 
   it("returns empty content for a site without content files", () => {
-    expect(loadContent(`${root}/empty`)).toEqual({ posts: [], about: null, errors: [] });
+    expect(loadContent(`${root}/empty`)).toEqual({
+      posts: [],
+      about: null,
+      privacy: null,
+      errors: [],
+    });
   });
 });
 

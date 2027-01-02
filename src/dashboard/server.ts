@@ -62,6 +62,8 @@ export interface DashboardOptions {
   auth?: DashboardAuth | null;
   /** Non-secret runtime config shown on /status (mode, quiet hours, etc.). */
   runtime?: DashboardRuntimeInfo | null;
+  /** Static site build output directory (for readiness manifest status). */
+  siteDistDir?: string | null;
   /** Directory containing backup sidecar JSON files (null disables backup status). */
   backupDir?: string | null;
   /** Failed Basic Auth limiter; `false` disables it. */
@@ -254,6 +256,7 @@ export function createDashboardHandler(
   const registryDir = opts.registryDir ?? "ads/registry/adsterra";
   const auth = opts.auth ?? null;
   const runtime = opts.runtime ?? null;
+  const siteDistDir = opts.siteDistDir ?? null;
   const backupDir = opts.backupDir ?? null;
   const authRateLimit =
     auth && opts.authRateLimit !== false
@@ -677,6 +680,7 @@ export function createDashboardHandler(
       if (pathname === "/readiness") {
         const rows = buildReadinessRows(db, sitesDir, registryDir, {
           hideDemo: runtime?.transport === "live",
+          ...(siteDistDir !== null ? { siteDistDir } : {}),
         });
         sendHtml(
           200,

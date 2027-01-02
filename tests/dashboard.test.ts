@@ -838,6 +838,40 @@ describe("dashboard HTTP server", () => {
     }
   });
 
+  it("shows site build manifest status in readiness", async () => {
+    const siteDistDir = makeTempDir("adsterra-site-dist-");
+    writeText(
+      siteDistDir,
+      "example-tech.com/manifest.json",
+      JSON.stringify({
+        domain: "example-tech.com",
+        status: "active",
+        builtAt: "2026-12-27T00:00:00.000Z",
+        pages: [{ path: "/" }, { path: "/about/" }, { path: "/posts/a/" }],
+        placements: [],
+      }),
+    );
+    const readinessServer = await startDashboardServer({
+      db,
+      sitesDir: "sites",
+      registryDir: SAMPLE_REGISTRY_DIR,
+      siteDistDir,
+      port: 0,
+      now: () => NOW,
+      runtime: { transport: "fixture" },
+    });
+    try {
+      const html = await (await fetch(`${readinessServer.url}/readiness`)).text();
+      expect(html).toContain("Build terakhir");
+      expect(html).toContain("2026-12-27T00:00:00.000Z");
+      expect(html).toContain("3 halaman");
+      expect(html).toContain("status active");
+    } finally {
+      await readinessServer.close();
+      cleanupDir(siteDistDir);
+    }
+  });
+
   it("rate-limits failed Basic Auth attempts per user and recovers after lockout", async () => {
     let clock = NOW.getTime();
     const limitedServer = await startDashboardServer({

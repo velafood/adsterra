@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { loadContent } from "./content.js";
@@ -408,6 +408,84 @@ export function validateAllSites(
     }
   }
   return { ok: sites.every((entry) => isEntryOk(entry)), sites, duplicateDomains };
+}
+
+export interface SiteScaffoldOptions {
+  sitesDir: string;
+  domain: string;
+  title?: string;
+  description?: string;
+  category?: string;
+  language?: string;
+  now?: Date;
+}
+
+export interface SiteScaffoldResult {
+  domain: string;
+  dir: string;
+  configPath: string;
+  articlePath: string;
+}
+
+/**
+ * Scaffolds a new site folder in `pending_approval` status with a draft starter
+ * article. Never writes ad snippets, domain IDs, or placement IDs.
+ */
+export function scaffoldSite(opts: SiteScaffoldOptions): SiteScaffoldResult {
+  const domain = opts.domain.trim().toLowerCase();
+  if (!DOMAIN_RE.test(domain)) {
+    throw new SiteConfigError(`Domain tidak valid: "${opts.domain}"`);
+  }
+  const dir = path.resolve(opts.sitesDir, domain);
+  if (existsSync(dir)) {
+    throw new SiteConfigError(`Folder situs sudah ada: ${dir}`);
+  }
+  const configPath = path.join(dir, "site.config.json");
+  const title = opts.title?.trim() || domain;
+  const description = opts.description?.trim() || `Catatan dan artikel dari ${domain}.`;
+  const language = opts.language?.trim() || "id";
+  const category = opts.category?.trim() || "General";
+  const date = (opts.now ?? new Date()).toISOString().slice(0, 10);
+  const config: SiteConfig = {
+    domain,
+    demo: false,
+    status: "pending_approval",
+    title,
+    description,
+    language,
+    category,
+    adsterra: {
+      domainId: null,
+      placements: {
+        "in-article": { placementId: null, format: "native-banner" },
+      },
+    },
+    slots: {
+      "in-article": { enabled: true },
+    },
+  };
+  const contentDir = path.join(dir, "content", "posts");
+  mkdirSync(contentDir, { recursive: true });
+  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  const articlePath = path.join(contentDir, "artikel-perdana.md");
+  const article = [
+    "---",
+    "title: \"Artikel Perdana\"",
+    `description: "Ringkasan singkat artikel perdana ${domain}."`,
+    `date: ${date}`,
+    "tags: [umum]",
+    "draft: true",
+    "---",
+    "",
+    "Tulis paragraf pembuka artikel di sini.",
+    "",
+    "## Subjudul",
+    "",
+    "Tambahkan isi artikel yang orisinal dan bermanfaat untuk pembaca.",
+    "",
+  ].join("\n");
+  writeFileSync(articlePath, article, "utf8");
+  return { domain, dir, configPath, articlePath };
 }
 
 // ---------------------------------------------------------------------------

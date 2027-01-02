@@ -112,6 +112,7 @@ export interface AboutPage {
 export interface ContentLoadResult {
   posts: ParsedPost[];
   about: AboutPage | null;
+  privacy: AboutPage | null;
   errors: string[];
 }
 
@@ -190,7 +191,7 @@ function parseAboutSource(
   return { about: { frontmatter: { title, description }, body: parsed.body, file }, errors: [] };
 }
 
-/** Loads content/posts/*.md and optional content/about.md from a site directory. */
+/** Loads content/posts/*.md and optional content/about.md + content/privacy.md. */
 export function loadContent(siteDir: string): ContentLoadResult {
   const errors: string[] = [];
   const posts: ParsedPost[] = [];
@@ -219,7 +220,15 @@ export function loadContent(siteDir: string): ContentLoadResult {
     errors.push(...parsed.errors);
     if (parsed.about) about = parsed.about;
   }
-  return { posts, about, errors };
+
+  let privacy: AboutPage | null = null;
+  const privacyFile = path.join(siteDir, "content", "privacy.md");
+  if (existsSync(privacyFile)) {
+    const parsed = parseAboutSource(privacyFile, readFileSync(privacyFile, "utf8"));
+    errors.push(...parsed.errors);
+    if (parsed.about) privacy = parsed.about;
+  }
+  return { posts, about, privacy, errors };
 }
 
 // ---------------------------------------------------------------------------

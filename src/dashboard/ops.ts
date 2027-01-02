@@ -546,6 +546,15 @@ export interface ReadinessCheck {
   detail: string;
 }
 
+export interface SiteBuildStatus {
+  manifestPath: string;
+  available: boolean;
+  valid: boolean;
+  builtAt?: string;
+  pageCount?: number;
+  status?: string;
+}
+
 export interface SiteReadinessRow {
   domain: string;
   dirName: string;
@@ -562,6 +571,7 @@ export interface SiteReadinessRow {
   warnings: SiteValidationIssue[];
   checks: ReadinessCheck[];
   nextAction: string;
+  build: SiteBuildStatus | null;
   lastDeploymentAt?: string;
   lastDeploymentOk?: boolean;
 }
@@ -623,11 +633,34 @@ function nextActionFor(input: {
 }
 
 /** Site factory readiness checklist derived from site.config.json, content, registry, and deployments. */
+function readSiteBuildStatus(siteDistDir: string, domain: string): SiteBuildStatus {
+  const manifestPath = path.join(siteDistDir, domain, "manifest.json");
+  if (!existsSync(manifestPath)) {
+    return { manifestPath, available: false, valid: false };
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as unknown;
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { manifestPath, available: true, valid: false };
+    }
+    const obj = parsed as Record<string, unknown>;
+    const builtAt = asString(obj.builtAt);
+    const status = asString(obj.status);
+    const pageCount = Array.isArray(obj.pages) ? obj.pages.length : null;
+    if (!builtAt || !status || pageCount === null) {
+      return { manifestPath, available: true, valid: false };
+    }
+    return { manifestPath, available: true, valid: true, builtAt, pageCount, status };
+  } catch {
+    return { manifestPath, available: true, valid: false };
+  }
+}
+
 export function buildReadinessRows(
   db: DatabaseSync,
   sitesDir: string | undefined,
   registryDir: string,
-  opts: { hideDemo?: boolean } = {},
+  opts: { hideDemo?: boolean; siteDistDir?: string } = {},
 ): SiteReadinessRow[] {
   if (!sitesDir) return [];
   const summary = validateAllSites(sitesDir, { registryDir, checkContent: true });
@@ -656,6 +689,7 @@ export function buildReadinessRows(
       const errors = entry.issues.filter((issue) => issue.severity === "error");
       const warnings = entry.issues.filter((issue) => issue.severity === "warning");
       const deployment = getLatestDeployment(db, domain);
+      const build = opts.siteDistDir ? readSiteBuildStatus(opts.siteDistDir, domain) : null;
       const domainId = config?.adsterra.domainId ?? null;
       const deployUrl = config?.deployUrl ?? null;
       const knownInAccount = domainsInAccount.some(
@@ -704,6 +738,18 @@ export function buildReadinessRows(
             : "belum ada verifikasi",
         },
       ];
+      if (build) {
+        checks.push({
+          key: "build",
+          label: "Build terakhir",
+          ok: build.available && build.valid,
+          detail: !build.available
+            ? "belum ada manifest"
+            : !build.valid
+              ? "manifest tidak valid"
+              : `${build.builtAt ?? ""} · ${build.pageCount ?? 0} halaman · status ${build.status ?? "-"}`,
+        });
+      }
       return {
         domain,
         dirName: entry.dirName,
@@ -719,6 +765,7 @@ export function buildReadinessRows(
         errors,
         warnings,
         checks,
+        build,
         nextAction: nextActionFor({
           config,
           errors,

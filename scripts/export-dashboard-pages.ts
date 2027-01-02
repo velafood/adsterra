@@ -140,6 +140,7 @@ async function main(): Promise<void> {
     auth: null,
     now: () => now,
     runtime: runtimeInfoFromConfig(config),
+    siteDistDir: config.siteDistDir,
   });
 
   let written = 0;
