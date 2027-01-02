@@ -25,4 +25,12 @@ OUT="${BACKUP_DIR}/adsterra-${STAMP}.db"
 sqlite3 "$DB" ".timeout 5000" ".backup '${OUT}'"
 gzip -9 "$OUT"
 find "$BACKUP_DIR" -name 'adsterra-*.db.gz' -mtime +"$KEEP_DAYS" -delete
+
+# Sidecar metadata untuk dashboard /status (dibaca read-only oleh server dashboard).
+BYTES="$(stat -c%s "${OUT}.gz")"
+COMPLETED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+TMP_JSON="${BACKUP_DIR}/.last-backup.json.$$"
+printf '{"file":"%s","completedAt":"%s","bytes":%s}\n' "${OUT}.gz" "${COMPLETED_AT}" "${BYTES}" > "${TMP_JSON}"
+mv "${TMP_JSON}" "${BACKUP_DIR}/last-backup.json"
+
 echo "Backup OK: ${OUT}.gz ($(du -h "${OUT}.gz" | cut -f1))"

@@ -88,3 +88,28 @@ Catatan kronologis perubahan besar agar konteks dan keputusan mudah dilacak. Det
 4. [ ] **Backup offsite murah**: salin backup `.db.gz` harian ke Cloudflare R2 (free tier) atau storage eksternal lain; tetap simpan backup lokal.
 5. [ ] **Per-user auth (opsional)**: hanya jika butuh audit/revoke terpisah per orang; opsi Basic Auth multi-user sederhana atau Supabase Auth free tier.
 6. [ ] **Skala besar (tunda)**: Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive — belum perlu untuk 1–10 domain internal di VPS.
+
+## 2027-01-02 — Backup offsite + status backup + semua placement tampil
+
+### Backup offsite & verifikasi otomatis
+- `deploy/backup-db.sh` kini menulis sidecar `last-backup.json` (file, waktu selesai, ukuran byte) setelah backup sukses.
+- Script baru `deploy/backup-offsite.sh`: upload backup `.db.gz` terbaru ke **Cloudflare R2** via `rclone` (env `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, opsional `R2_PREFIX`, `R2_KEEP_DAYS`); mencetak `SKIP` dan exit 0 bila R2 belum dikonfigurasi, menghapus objek lama best-effort, menulis `last-offsite.json`.
+- `deploy/verify-backup.sh` diperbarui: menulis `last-verify.json`, mengirim alert Telegram bila gagal (dan `TELEGRAM_*` tersedia), tetap non-destruktif.
+- Unit systemd baru:
+  - `adsterra-backup-offsite.service` + `.timer` — harian 03:45 UTC.
+  - `adsterra-backup-verify.service` + `.timer` — mingguan Minggu 04:00 UTC.
+  - Keduanya membaca `.env` lewat `EnvironmentFile`; `setup-vps.sh` menginstal & meng-enable timer.
+- Dashboard `/status` + `/api/status` kini membaca sidecar backup dan menampilkan panel **Backup & Restore** (backup lokal terakhir, hasil verifikasi, upload offsite) plus health warning `backup_missing`, `backup_stale`, `backup_verify_failed`, `backup_verify_missing`, `backup_verify_stale`, `backup_offsite_missing`, `backup_offsite_stale`.
+- Di VPS: `/usr/local/bin/adsterra-backup-db` diperbarui, timer di-enable, backup manual `adsterra-20270102T001056Z.db.gz` (13.346 byte) dibuat & diverifikasi (`integrity=ok`); `last-backup.json` + `last-verify.json` tertulis. R2 belum dikonfigurasi (`R2_*` kosong) sehingga `backup-offsite.sh` SKIP dan health dashboard menampilkan warning `backup_offsite_missing`.
+
+### Kelengkapan placement di dashboard
+- `/` dan `/sites/<domain>` menggabungkan placement dari tabel `placements` (akun Adsterra) dengan metrik rentang; placement tanpa traffic tetap tampil dengan badge `belum ada traffic` dan tetap bisa dibuka di `/placements/<id>`.
+- Live `mebeltech.com` sekarang menampilkan keempat placement (`NativeBanner_1`, `468x60_1`, `160x600_1`, `300x250_1`), meskipun baru `300x250_1` yang punya statistik.
+
+### Backlog terkini
+1. [x] **Backup offsite + verifikasi otomatis + status backup**: kode, unit/timer, dan dashboard selesai; upload R2 aktif setelah `rclone` dipasang dan `R2_*` diisi di `.env`.
+2. [x] **Semua placement tampil di dashboard (termasuk 0 traffic)**: selesai.
+3. [ ] **Site factory & publishing lanjutan**: RSS/Atom feed, OpenGraph/Twitter Card, JSON-LD Article, halaman privacy opsional, status build `dist-sites/<domain>/manifest.json` di `/readiness`, CLI `site new <domain>`.
+4. [ ] **Per-user auth (opsional)**: jika butuh audit/revoke per orang; Basic Auth multi-user sederhana atau Supabase Auth free tier.
+5. [ ] **Skala besar (tunda)**: Supabase/Postgres, multi-akun, Cloudflare Workers + Hyperdrive.
+- Verifikasi: `npm run typecheck`, **227 test**, `npm run build`, export statis demo, cek live VPS, `bash -n` script deploy.

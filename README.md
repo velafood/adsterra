@@ -91,7 +91,7 @@ Tidak butuh framework/JS klien — HTML + CSS inline + grafik SVG; hanya `node:h
 | `/deployments` | Riwayat verifikasi deploy (tabel `deployments`) |
 | `/alerts` | Riwayat alert terkirim (`alerts_sent`) |
 | `/changes` | Riwayat perubahan inventory (`inventory_changes`) |
-| `/status` | Operasional: health warning (job error, sync stale, token expiry, error API 401/403, belum ada domain), runtime info non-rahasia (transport live/fixture, API key terkonfigurasi ya/tidak, Telegram, quiet hours, concurrency, kurs USD/IDR), status 7 job worker, lease, token expiry, ringkasan API 24 jam, freshness data, progres target revenue bulanan (`monthly_revenue_target_usd`) + proyeksi akhir bulan run-rate + estimasi IDR opsional (`USD_IDR_RATE`) |
+| `/status` | Operasional: health warning (job error, sync stale, token expiry, error API 401/403, belum ada domain, backup lokal/verifikasi/offsite), runtime info non-rahasia (transport live/fixture, API key terkonfigurasi ya/tidak, Telegram, quiet hours, concurrency, kurs USD/IDR), status 7 job worker, lease, token expiry, ringkasan API 24 jam, freshness data, progres target revenue bulanan (`monthly_revenue_target_usd`) + proyeksi akhir bulan run-rate + estimasi IDR opsional (`USD_IDR_RATE`), status Backup & Restore (backup lokal terakhir, verifikasi, upload offsite R2) |
 | `/api-log` | Audit log panggilan API (`?errors=1` untuk hanya error) |
 | `/api/health` | JSON status server & jumlah baris DB |
 | `/api/status` | JSON snapshot operasional (jobs, locks, token, API summary, counts, target, runtime, health) |
@@ -200,6 +200,8 @@ Perilaku scheduler:
 | `DASHBOARD_PORT` | `8787` | Port dashboard |
 | `DASHBOARD_USER`, `DASHBOARD_PASSWORD` | – | Basic Auth dashboard (opsional; aktif bila keduanya diisi) |
 | `USD_IDR_RATE` | – | Opsional; kurs display-only untuk estimasi Rupiah di dashboard (tanpa call API eksternal) |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | – | Opsional; upload backup SQLite harian ke Cloudflare R2 via `rclone` |
+| `R2_PREFIX`, `R2_KEEP_DAYS` | `adsterra`, `30` | Prefix objek dan retensi offsite di R2 |
 | `ALERT_QUIET_HOURS` | `22:00-07:00` | Window quiet hours (`off` untuk menonaktifkan) |
 | `ALERT_UTC_OFFSET_MINUTES` | `420` | Offset zona waktu quiet hours (WIB = UTC+7) |
 
@@ -254,7 +256,8 @@ scripts/                 gen-fixtures.mjs, demo.ts, demo-phase1.ts, demo-phase2.
 .github/workflows/       deploy-sites.yml (validate → build → deploy Cloudflare Pages)
 tests/                   217 unit test (vitest), termasuk test Playwright nyata (skip otomatis bila Chromium tidak ada)
 deploy/                  setup-vps.sh, adsterra-worker.service, adsterra-dashboard.service,
-                         backup-db.sh, verify-backup.sh, Caddyfile.example
+                         adsterra-backup-offsite.{service,timer}, adsterra-backup-verify.{service,timer},
+                         backup-db.sh, backup-offsite.sh, verify-backup.sh, Caddyfile.example
 docs/
   adsterra-publishers-api.yml   spesifikasi OpenAPI resmi (v3.0.0)
   architecture.md               desain sistem, skema DB, worker, roadmap

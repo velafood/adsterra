@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AppConfig } from "../config.js";
 import { getTokenExpiryStatus, type TokenExpiryStatus } from "../alerts/engine.js";
@@ -66,6 +68,39 @@ export interface RevenueTargetStatus {
   onTrack: boolean | null;
 }
 
+export interface BackupLastRecord {
+  file: string;
+  completedAt: string;
+  bytes: number;
+}
+
+export interface BackupVerifyRecord {
+  ok: boolean;
+  verifiedAt: string;
+  file: string;
+  integrity: string;
+  counts: string;
+}
+
+export interface BackupOffsiteRecord {
+  file: string;
+  bucket: string;
+  key: string;
+  uploadedAt: string;
+  bytes: number;
+}
+
+export interface BackupStatus {
+  directory: string;
+  lastBackup: BackupLastRecord | null;
+  lastVerify: BackupVerifyRecord | null;
+  lastOffsite: BackupOffsiteRecord | null;
+  lastBackupAgeHours: number | null;
+  backupStale: boolean;
+  verifyStale: boolean;
+  offsiteStale: boolean;
+}
+
 /** Non-secret runtime configuration exposed read-only by the dashboard. */
 export interface DashboardRuntimeInfo {
   transport?: "live" | "fixture";
@@ -117,6 +152,7 @@ export interface OperationsStatusSnapshot {
   };
   revenueTarget: RevenueTargetStatus;
   runtime: DashboardRuntimeInfo | null;
+  backup: BackupStatus | null;
   health: HealthSummary;
 }
 
@@ -132,6 +168,88 @@ export function runtimeInfoFromConfig(config: AppConfig): DashboardRuntimeInfo {
     statsSyncIntervalMinutes: config.statsSyncIntervalMinutes,
     workerRetryDelayMs: config.workerRetryDelayMs,
     usdIdrRate: config.usdIdrRate ?? null,
+  };
+}
+
+function readJsonObject(filePath: string): Record<string, unknown> | null {
+  if (!existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function asString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function asNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function ageHoursSince(iso: string | undefined, now: Date): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  return (now.getTime() - ms) / 3_600_000;
+}
+
+/** Reads backup/verify/offsite sidecar JSON files written by deploy scripts (read-only). */
+export function readBackupStatus(
+  backupDir: string | null | undefined,
+  now: Date = new Date(),
+): BackupStatus | null {
+  if (!backupDir) return null;
+  const backupRaw = readJsonObject(path.join(backupDir, "last-backup.json"));
+  const verifyRaw = readJsonObject(path.join(backupDir, "last-verify.json"));
+  const offsiteRaw = readJsonObject(path.join(backupDir, "last-offsite.json"));
+
+  let lastBackup: BackupLastRecord | null = null;
+  if (backupRaw) {
+    const file = asString(backupRaw.file);
+    const completedAt = asString(backupRaw.completedAt);
+    const bytes = asNumber(backupRaw.bytes);
+    if (file && completedAt && bytes !== null) lastBackup = { file, completedAt, bytes };
+  }
+  let lastVerify: BackupVerifyRecord | null = null;
+  if (verifyRaw) {
+    const verifiedAt = asString(verifyRaw.verifiedAt);
+    if (verifiedAt && typeof verifyRaw.ok === "boolean") {
+      lastVerify = {
+        ok: verifyRaw.ok,
+        verifiedAt,
+        file: asString(verifyRaw.file) ?? "",
+        integrity: asString(verifyRaw.integrity) ?? "",
+        counts: asString(verifyRaw.counts) ?? "",
+      };
+    }
+  }
+  let lastOffsite: BackupOffsiteRecord | null = null;
+  if (offsiteRaw) {
+    const file = asString(offsiteRaw.file);
+    const bucket = asString(offsiteRaw.bucket);
+    const key = asString(offsiteRaw.key);
+    const uploadedAt = asString(offsiteRaw.uploadedAt);
+    const bytes = asNumber(offsiteRaw.bytes);
+    if (file && bucket && key && uploadedAt && bytes !== null) {
+      lastOffsite = { file, bucket, key, uploadedAt, bytes };
+    }
+  }
+  const lastBackupAgeHours = lastBackup ? ageHoursSince(lastBackup.completedAt, now) : null;
+  const verifyAgeHours = lastVerify ? ageHoursSince(lastVerify.verifiedAt, now) : null;
+  const offsiteAgeHours = lastOffsite ? ageHoursSince(lastOffsite.uploadedAt, now) : null;
+  return {
+    directory: backupDir,
+    lastBackup,
+    lastVerify,
+    lastOffsite,
+    lastBackupAgeHours,
+    backupStale: lastBackup ? (lastBackupAgeHours ?? Infinity) > 26 : true,
+    verifyStale: lastVerify ? (verifyAgeHours ?? Infinity) > 8 * 24 : true,
+    offsiteStale: lastOffsite ? (offsiteAgeHours ?? Infinity) > 26 : true,
   };
 }
 
@@ -201,8 +319,9 @@ function buildHealthSummary(input: {
   apiSummary: ApiCallSummary;
   counts: OperationsStatusSnapshot["counts"];
   runtime: DashboardRuntimeInfo | null;
+  backup: BackupStatus | null;
 }): HealthSummary {
-  const { now, jobs, tokenExpiry, apiSummary, counts, runtime } = input;
+  const { now, jobs, tokenExpiry, apiSummary, counts, runtime, backup } = input;
   const checks: HealthCheck[] = [];
 
   const failedJobs = jobs.filter((job) => job.lastStatus === "error");
@@ -298,6 +417,54 @@ function buildHealthSummary(input: {
     });
   }
 
+  if (backup) {
+    if (!backup.lastBackup) {
+      checks.push({
+        key: "backup_missing",
+        severity: "warning",
+        message: `Belum ada catatan backup lokal di ${backup.directory}.`,
+      });
+    } else if (backup.backupStale) {
+      checks.push({
+        key: "backup_stale",
+        severity: "warning",
+        message: `Backup lokal terakhir ${backup.lastBackupAgeHours !== null ? Math.round(backup.lastBackupAgeHours) : "?"} jam lalu (ambang 26 jam).`,
+      });
+    }
+    if (backup.lastVerify && !backup.lastVerify.ok) {
+      checks.push({
+        key: "backup_verify_failed",
+        severity: "critical",
+        message: `Verifikasi backup terakhir gagal (${backup.lastVerify.file || "file tidak diketahui"}).`,
+      });
+    } else if (!backup.lastVerify) {
+      checks.push({
+        key: "backup_verify_missing",
+        severity: "warning",
+        message: "Backup belum pernah diverifikasi (jalankan deploy/verify-backup.sh).",
+      });
+    } else if (backup.verifyStale) {
+      checks.push({
+        key: "backup_verify_stale",
+        severity: "warning",
+        message: "Verifikasi backup terakhir lebih dari 8 hari lalu.",
+      });
+    }
+    if (!backup.lastOffsite) {
+      checks.push({
+        key: "backup_offsite_missing",
+        severity: "warning",
+        message: "Belum ada upload backup offsite (R2) tercatat.",
+      });
+    } else if (backup.offsiteStale) {
+      checks.push({
+        key: "backup_offsite_stale",
+        severity: "warning",
+        message: "Upload backup offsite terakhir lebih dari 26 jam lalu.",
+      });
+    }
+  }
+
   const status: HealthSeverity = checks.some((check) => check.severity === "critical")
     ? "critical"
     : checks.some((check) => check.severity === "warning")
@@ -311,6 +478,7 @@ export function buildStatusSnapshot(
   db: DatabaseSync,
   now: Date = new Date(),
   runtime: DashboardRuntimeInfo | null = null,
+  backup: BackupStatus | null = null,
 ): OperationsStatusSnapshot {
   const jobs = mergeJobRuns(listJobRuns(db));
   const jobSummary = {
@@ -341,6 +509,7 @@ export function buildStatusSnapshot(
     apiSummary: apiSummary24h,
     counts,
     runtime,
+    backup,
   });
 
   return {
@@ -357,6 +526,7 @@ export function buildStatusSnapshot(
     counts,
     revenueTarget,
     runtime,
+    backup,
     health,
   };
 }

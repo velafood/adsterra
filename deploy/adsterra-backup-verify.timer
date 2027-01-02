@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly Adsterra backup verification (Sunday 04:00 UTC)
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

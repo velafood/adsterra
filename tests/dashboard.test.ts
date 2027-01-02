@@ -14,6 +14,8 @@ import {
   recordJobFailure,
   recordJobSuccess,
   setKv,
+  upsertDomains,
+  upsertPlacements,
 } from "../src/db/repository.js";
 import {
   renderDeploymentsPage,
@@ -33,7 +35,12 @@ import {
 import { syncInventory } from "../src/sync/inventory.js";
 import { syncStats, syncSubIdStats } from "../src/sync/stats.js";
 import { fixtureClient } from "./helpers.js";
-import { SAMPLE_REGISTRY_DIR } from "./site-helpers.js";
+import {
+  cleanupDir,
+  makeTempDir,
+  SAMPLE_REGISTRY_DIR,
+  writeText,
+} from "./site-helpers.js";
 
 const NOW = new Date("2026-12-27T10:00:00.000Z");
 
@@ -719,6 +726,108 @@ describe("dashboard HTTP server", () => {
     expect(head.status).toBe(200);
     expect(Number(head.headers.get("content-length"))).toBeGreaterThan(100);
     expect(await head.text()).toBe("");
+  });
+
+  it("reads backup status sidecars and reports missing offsite backup", async () => {
+    const backupDir = makeTempDir("adsterra-backup-status-");
+    writeText(
+      backupDir,
+      "last-backup.json",
+      JSON.stringify({
+        file: `${backupDir}/adsterra-20270101T234833Z.db.gz`,
+        completedAt: "2026-12-27T00:00:00.000Z",
+        bytes: 16384,
+      }),
+    );
+    writeText(
+      backupDir,
+      "last-verify.json",
+      JSON.stringify({
+        ok: true,
+        verifiedAt: "2026-12-27T00:10:00.000Z",
+        file: "adsterra-20270101T234833Z.db.gz",
+        integrity: "ok",
+        counts: "domains=1,placements=4",
+      }),
+    );
+    const backupServer = await startDashboardServer({
+      db,
+      port: 0,
+      now: () => NOW,
+      backupDir,
+      runtime: { transport: "live" },
+    });
+    try {
+      const statusHtml = await (await fetch(`${backupServer.url}/status`)).text();
+      expect(statusHtml).toContain("Backup & Restore");
+      expect(statusHtml).toContain("adsterra-20270101T234833Z.db.gz");
+      expect(statusHtml).toContain("16.0 KB");
+      expect(statusHtml).toContain("domains=1,placements=4");
+      expect(statusHtml).toContain("Belum ada upload backup offsite");
+
+      const statusJson = (await (await fetch(`${backupServer.url}/api/status`)).json()) as {
+        backup: {
+          lastBackup: { bytes: number } | null;
+          lastVerify: { ok: boolean } | null;
+          lastOffsite: unknown;
+        };
+        health: { checks: Array<{ key: string }> };
+      };
+      expect(statusJson.backup.lastBackup?.bytes).toBe(16384);
+      expect(statusJson.backup.lastVerify?.ok).toBe(true);
+      expect(statusJson.backup.lastOffsite).toBeNull();
+      const keys = statusJson.health.checks.map((check) => check.key);
+      expect(keys).toContain("backup_offsite_missing");
+      expect(keys).not.toContain("backup_stale");
+    } finally {
+      await backupServer.close();
+      cleanupDir(backupDir);
+    }
+  });
+
+  it("shows all account placements including zero traffic", async () => {
+    const db = openDatabase(":memory:");
+    upsertDomains(
+      db,
+      [{ id: 11104450, title: "example-tech.com" }],
+      "2026-12-27T00:00:00.000Z",
+    );
+    upsertPlacements(
+      db,
+      [
+        { id: 34895644, domain_id: 11104450, title: "Popunder_1" },
+        { id: 99990001, domain_id: 11104450, title: "ZeroTraffic_1" },
+      ],
+      "2026-12-27T00:00:00.000Z",
+    );
+    const placementServer = await startDashboardServer({
+      db,
+      port: 0,
+      now: () => NOW,
+      runtime: { transport: "live" },
+    });
+    try {
+      const overview = await (await fetch(`${placementServer.url}/`)).text();
+      expect(overview).toContain("Popunder_1");
+      expect(overview).toContain("ZeroTraffic_1");
+      expect(overview).toContain("belum ada traffic");
+      expect(overview).toContain('href="/placements/99990001"');
+
+      const detail = await fetch(`${placementServer.url}/sites/example-tech.com`);
+      expect(detail.status).toBe(200);
+      const detailHtml = await detail.text();
+      expect(detailHtml).toContain("ZeroTraffic_1");
+      expect(detailHtml).toContain("belum ada traffic");
+
+      const placement = await fetch(`${placementServer.url}/placements/99990001`);
+      expect(placement.status).toBe(200);
+      const placementHtml = await placement.text();
+      expect(placementHtml).toContain("ZeroTraffic_1");
+      expect(placementHtml).toContain("Belum ada data statistik untuk placement ini");
+    } finally {
+      await placementServer.close();
+      db.close();
+    }
   });
 
   it("rate-limits failed Basic Auth attempts and recovers after lockout", async () => {

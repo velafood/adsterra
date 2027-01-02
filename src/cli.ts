@@ -1205,6 +1205,7 @@ async function main(): Promise<void> {
     const db = openDatabase(config.databasePath);
     let server: Awaited<ReturnType<typeof startDashboardServer>>;
     try {
+      const backupDir = process.env.BACKUP_DIR ?? "/home/adsterra/backups";
       server = await startDashboardServer({
         db,
         host,
@@ -1213,6 +1214,7 @@ async function main(): Promise<void> {
         registryDir: config.adsRegistryDir,
         auth,
         runtime: runtimeInfoFromConfig(config),
+        backupDir: existsSync(backupDir) ? backupDir : null,
       });
     } catch (err) {
       db.close();

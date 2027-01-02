@@ -1,0 +1,15 @@
+[Unit]
+Description=Adsterra backup offsite upload to Cloudflare R2
+After=network-online.target adsterra-worker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=adsterra
+Group=adsterra
+WorkingDirectory=/home/adsterra/projects/adsterra
+EnvironmentFile=-/home/adsterra/projects/adsterra/.env
+ExecStart=/home/adsterra/projects/adsterra/deploy/backup-offsite.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=adsterra-backup-offsite

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Adsterra backup offsite upload (03:45 UTC)
+
+[Timer]
+OnCalendar=*-*-* 03:45:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

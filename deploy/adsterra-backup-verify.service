@@ -1,0 +1,14 @@
+[Unit]
+Description=Verify latest Adsterra SQLite backup (non-destructive)
+After=adsterra-worker.service
+
+[Service]
+Type=oneshot
+User=adsterra
+Group=adsterra
+WorkingDirectory=/home/adsterra/projects/adsterra
+EnvironmentFile=-/home/adsterra/projects/adsterra/.env
+ExecStart=/home/adsterra/projects/adsterra/deploy/verify-backup.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=adsterra-backup-verify

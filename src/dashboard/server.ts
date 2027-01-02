@@ -1,7 +1,11 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import { EXPORT_DATASETS, exportPortfolioCsv, type ExportDataset } from "../analytics/csv.js";
-import { buildPortfolioReport, resolvePortfolioDates } from "../analytics/portfolio.js";
+import {
+  buildPortfolioReport,
+  resolvePortfolioDates,
+  type PlacementPerformance,
+} from "../analytics/portfolio.js";
 import {
   countRows,
   getLatestDeployment,
@@ -18,6 +22,7 @@ import {
   buildReadinessRows,
   buildRevenueTargetStatus,
   buildStatusSnapshot,
+  readBackupStatus,
   type DashboardRuntimeInfo,
 } from "./ops.js";
 import {
@@ -56,6 +61,8 @@ export interface DashboardOptions {
   auth?: DashboardAuth | null;
   /** Non-secret runtime config shown on /status (mode, quiet hours, etc.). */
   runtime?: DashboardRuntimeInfo | null;
+  /** Directory containing backup sidecar JSON files (null disables backup status). */
+  backupDir?: string | null;
   /** Failed Basic Auth limiter; `false` disables it. */
   authRateLimit?:
     | false
@@ -110,6 +117,43 @@ function basicAuthOk(header: string | undefined, auth: DashboardAuth): boolean {
   } catch {
     return false;
   }
+}
+
+function withAccountPlacements(
+  db: DatabaseSync,
+  report: ReturnType<typeof buildPortfolioReport>,
+): ReturnType<typeof buildPortfolioReport> {
+  if (report.placementId !== undefined) return report;
+  const existing = new Set(report.placements.map((placement) => placement.placementId));
+  const domainTitles = new Map(listDomains(db).map((domain) => [domain.id, domain.title] as const));
+  const extras: PlacementPerformance[] = listPlacementsBasic(db)
+    .filter((placement) => {
+      if (report.domainId !== undefined && placement.domainId !== report.domainId) return false;
+      return !existing.has(placement.id);
+    })
+    .map((placement) => ({
+      placementId: placement.id,
+      placementTitle: placement.title,
+      domainId: placement.domainId,
+      domain: domainTitles.get(placement.domainId) ?? `Domain #${placement.domainId}`,
+      impressions: 0,
+      clicks: 0,
+      ctr: 0,
+      cpm: 0,
+      revenue: 0,
+      revenueChangePct: null,
+      impressionsChangePct: null,
+    }));
+  if (extras.length === 0) return report;
+  return {
+    ...report,
+    placements: [...report.placements, ...extras].sort(
+      (a, b) =>
+        b.revenue - a.revenue ||
+        b.impressions - a.impressions ||
+        a.placementId - b.placementId,
+    ),
+  };
 }
 
 function buildSiteListRows(
@@ -183,6 +227,7 @@ export function createDashboardHandler(
   const registryDir = opts.registryDir ?? "ads/registry/adsterra";
   const auth = opts.auth ?? null;
   const runtime = opts.runtime ?? null;
+  const backupDir = opts.backupDir ?? null;
   const authRateLimit =
     auth && opts.authRateLimit !== false
       ? {
@@ -318,7 +363,7 @@ export function createDashboardHandler(
         return;
       }
       if (pathname === "/api/status") {
-        sendJson(200, buildStatusSnapshot(db, current, runtime));
+        sendJson(200, buildStatusSnapshot(db, current, runtime, readBackupStatus(backupDir, current)));
         return;
       }
       if (pathname.startsWith("/api/")) {
@@ -424,7 +469,7 @@ export function createDashboardHandler(
       const displayDays = range.startDate !== undefined ? undefined : (range.days ?? 14);
 
       if (pathname === "/") {
-        const report = buildReport();
+        const report = withAccountPlacements(db, buildReport());
         sendHtml(
           200,
           renderOverviewPage(report, {
@@ -489,7 +534,7 @@ export function createDashboardHandler(
         }
         const canonicalDomain = dbMatch?.title ?? domainName;
         // Unknown DB domains use -1 so the report stays scoped to zero rows.
-        const report = buildReport(dbMatch?.id ?? -1);
+        const report = withAccountPlacements(db, buildReport(dbMatch?.id ?? -1));
         const deployment = getLatestDeployment(db, canonicalDomain) ?? null;
         const status = configStatus ?? report.sites[0]?.siteStatus;
         sendHtml(
@@ -587,7 +632,12 @@ export function createDashboardHandler(
       }
 
       if (pathname === "/status") {
-        const snapshot = buildStatusSnapshot(db, current, runtime);
+        const snapshot = buildStatusSnapshot(
+          db,
+          current,
+          runtime,
+          readBackupStatus(backupDir, current),
+        );
         sendHtml(
           200,
           renderStatusPage(snapshot, { generatedAt: current.toISOString(), runtime }),

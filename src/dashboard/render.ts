@@ -14,6 +14,7 @@ import type { Recommendation, RecommendationPriority } from "../analytics/recomm
 import { pctChange } from "../report/daily.js";
 import { escapeHtml as esc } from "../site/html.js";
 import type {
+  BackupStatus,
   DashboardRuntimeInfo,
   OperationsStatusSnapshot,
   RevenueTargetStatus,
@@ -391,9 +392,11 @@ export function renderPlacementTable(
   if (placements.length === 0) return `<p class="empty">Belum ada data placement pada rentang ini.</p>`;
   const showDomain = opts.showDomain !== false;
   const rows = placements
-    .map(
-      (placement) => `<tr>
-        <td><a href="/placements/${encodeURIComponent(String(placement.placementId))}">${esc(placement.placementTitle)}</a></td>
+    .map((placement) => {
+      const noTraffic =
+        placement.impressions === 0 && placement.clicks === 0 && placement.revenue === 0;
+      return `<tr>
+        <td><a href="/placements/${encodeURIComponent(String(placement.placementId))}">${esc(placement.placementTitle)}</a>${noTraffic ? ` <span class="badge badge-never">belum ada traffic</span>` : ""}</td>
         ${showDomain ? `<td>${esc(placement.domain)}</td>` : ""}
         <td>${esc(placement.slot ?? "-")}</td>
         <td class="num">${fmtUsd(placement.revenue)}</td>
@@ -401,8 +404,8 @@ export function renderPlacementTable(
         <td class="num">${fmtInt(placement.impressions)}</td>
         <td class="num">${fmtUsd(placement.cpm)}</td>
         <td class="num">${fmtPct(placement.ctr)}</td>
-      </tr>`,
-    )
+      </tr>`;
+    })
     .join("");
   return `<div class="table-wrap"><table>
     <thead><tr><th>Placement</th>${showDomain ? "<th>Domain</th>" : ""}<th>Slot</th><th class="num">Revenue</th><th class="num">Δ Revenue</th><th class="num">Impressions</th><th class="num">CPM</th><th class="num">CTR</th></tr></thead>
@@ -701,6 +704,33 @@ function timestampShort(value: string | null | undefined): string {
   return esc(value.slice(0, 19).replace("T", " "));
 }
 
+function fmtBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function baseName(file: string): string {
+  const parts = file.split("/");
+  return parts[parts.length - 1] ?? file;
+}
+
+export function renderBackupStatus(backup: BackupStatus | null): string {
+  if (!backup) {
+    return `<p class="empty">Status backup tidak tersedia (direktori backup tidak dikonfigurasi).</p>`;
+  }
+  const backupLine = backup.lastBackup
+    ? `<p class="small">Backup lokal terakhir: <strong>${esc(baseName(backup.lastBackup.file))}</strong> · ${timestampShort(backup.lastBackup.completedAt)} · ${fmtBytes(backup.lastBackup.bytes)}${backup.lastBackupAgeHours !== null ? ` · ${backup.lastBackupAgeHours.toFixed(1)} jam lalu` : ""}${backup.backupStale ? ` <span class="badge badge-warning">stale</span>` : ""}</p>`
+    : `<p class="empty">Belum ada catatan backup lokal.</p>`;
+  const verifyLine = backup.lastVerify
+    ? `<p class="small">Verifikasi backup terakhir: <span class="badge badge-${backup.lastVerify.ok ? "passed" : "failed"}">${backup.lastVerify.ok ? "ok" : "gagal"}</span> · ${timestampShort(backup.lastVerify.verifiedAt)}${backup.lastVerify.integrity ? ` · integrity ${esc(backup.lastVerify.integrity)}` : ""}${backup.lastVerify.counts ? ` · ${esc(backup.lastVerify.counts)}` : ""}${backup.verifyStale ? ` <span class="badge badge-warning">stale</span>` : ""}</p>`
+    : `<p class="empty">Backup belum pernah diverifikasi (jalankan <code>deploy/verify-backup.sh</code>).</p>`;
+  const offsiteLine = backup.lastOffsite
+    ? `<p class="small">Backup offsite terakhir: <strong>${esc(backup.lastOffsite.bucket)}/${esc(backup.lastOffsite.key)}</strong> · ${timestampShort(backup.lastOffsite.uploadedAt)} · ${fmtBytes(backup.lastOffsite.bytes)}${backup.offsiteStale ? ` <span class="badge badge-warning">stale</span>` : ""}</p>`
+    : `<p class="empty">Belum ada upload backup offsite (R2) tercatat. Set <code>R2_*</code> di <code>.env</code> lalu jalankan <code>deploy/backup-offsite.sh</code>.</p>`;
+  return `${backupLine}${verifyLine}${offsiteLine}<p class="empty">Direktori backup: <code>${esc(backup.directory)}</code></p>`;
+}
+
 export function renderStatusPage(
   snapshot: OperationsStatusSnapshot,
   opts: { generatedAt?: string; runtime?: DashboardRuntimeInfo | null } = {},
@@ -778,6 +808,8 @@ export function renderStatusPage(
           )
           .join("")}</ul></div>`;
 
+  const backupPanel = renderBackupStatus(snapshot.backup);
+
   const runtimePanel = snapshot.runtime
     ? `<div class="table-wrap"><table><tbody>
         <tr><td>Transport</td><td>${esc(snapshot.runtime.transport ?? "—")}</td></tr>
@@ -838,6 +870,8 @@ export function renderStatusPage(
     </div>
     <h2>Runtime & Konfigurasi</h2>
     <div class="panel">${runtimePanel}</div>
+    <h2>Backup & Restore</h2>
+    <div class="panel">${backupPanel}</div>
     <h2>Panggilan API Terbaru</h2>
     <div class="panel">
       ${

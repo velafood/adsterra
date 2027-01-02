@@ -138,9 +138,15 @@ chown "${APP_USER}:${APP_USER}" "${APP_DIR}/.env"
 log "Install systemd units"
 install -m 644 "${APP_DIR}/deploy/adsterra-worker.service" /etc/systemd/system/adsterra-worker.service
 install -m 644 "${APP_DIR}/deploy/adsterra-dashboard.service" /etc/systemd/system/adsterra-dashboard.service
+install -m 644 "${APP_DIR}/deploy/adsterra-backup-offsite.service" /etc/systemd/system/adsterra-backup-offsite.service
+install -m 644 "${APP_DIR}/deploy/adsterra-backup-offsite.timer" /etc/systemd/system/adsterra-backup-offsite.timer
+install -m 644 "${APP_DIR}/deploy/adsterra-backup-verify.service" /etc/systemd/system/adsterra-backup-verify.service
+install -m 644 "${APP_DIR}/deploy/adsterra-backup-verify.timer" /etc/systemd/system/adsterra-backup-verify.timer
 sed -i "s|/home/adsterra/projects/adsterra|${APP_DIR}|g; s|/home/adsterra/.cache|${APP_HOME}/.cache|g; s|/home/adsterra/.local/node26|${APP_HOME}/.local/node26|g; s|^User=adsterra$|User=${APP_USER}|; s|^Group=adsterra$|Group=${APP_USER}|" \
-  /etc/systemd/system/adsterra-worker.service /etc/systemd/system/adsterra-dashboard.service
+  /etc/systemd/system/adsterra-worker.service /etc/systemd/system/adsterra-dashboard.service \
+  /etc/systemd/system/adsterra-backup-offsite.service /etc/systemd/system/adsterra-backup-verify.service
 systemctl daemon-reload
+systemctl enable --now adsterra-backup-offsite.timer adsterra-backup-verify.timer >/dev/null 2>&1 || true
 
 log "Install backup SQLite harian (cron 03:30 UTC / 10:30 WIB)"
 install -d -m 700 -o "${APP_USER}" -g "${APP_USER}" "${APP_HOME}/backups"
